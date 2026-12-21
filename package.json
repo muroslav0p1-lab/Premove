@@ -1,13 +1,17 @@
 {
   "name": "premove",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Онлайн-шахматы с премувами",
   "main": "server.js",
   "private": true,
   "scripts": {
     "start": "node server.js"
   },
+  "engines": {
+    "node": ">=22"
+  },
   "dependencies": {
+    "@supabase/supabase-js": "^2.110.0",
     "chess.js": "^0.10.3",
     "chessground": "9.2.1",
     "express": "^4.22.3",

@@ -11,6 +11,79 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
 
+// Render стоит за прокси: без этого req.ip будет адресом прокси, а не игрока
+app.set('trust proxy', 1);
+
+/* ---------- Supabase ---------- */
+
+// Без ключей (например, локально) сервер работает как раньше, просто без базы
+let supabase = null;
+const { SUPABASE_URL, SUPABASE_SERVICE_KEY } = process.env;
+if (SUPABASE_URL && SUPABASE_SERVICE_KEY) {
+  try {
+    const { createClient } = require('@supabase/supabase-js');
+    supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    console.log('Supabase подключён');
+  } catch (err) {
+    console.error('Supabase не подключён:', err.message);
+  }
+} else {
+  console.log('SUPABASE_URL / SUPABASE_SERVICE_KEY не заданы — партии не сохраняются');
+}
+
+/** Сохранить партию; возвращает id записи или null */
+async function insertGame(row) {
+  if (!supabase) return null;
+  try {
+    const { data, error } = await supabase.from('games').insert(row).select('id').single();
+    if (error) throw error;
+    return data.id;
+  } catch (err) {
+    console.error('Не удалось сохранить партию:', err.message);
+    return null;
+  }
+}
+
+/** Никнейм: буквы, цифры, пробел, _ . - ; не длиннее 20 символов */
+function cleanName(value) {
+  if (typeof value !== 'string') return 'Аноним';
+  const name = value.replace(/[^\p{L}\p{N} _.\-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 20).trim();
+  return name || 'Аноним';
+}
+
+function resultCode(winner) {
+  if (winner === 'w') return '1-0';
+  if (winner === 'b') return '0-1';
+  return '1/2-1/2';
+}
+
+/** Как закончилась позиция по правилам (null — партия ещё идёт) */
+function boardOutcome(chess) {
+  if (chess.in_checkmate()) return { reason: 'checkmate', winner: chess.turn() === 'w' ? 'b' : 'w' };
+  if (chess.in_stalemate()) return { reason: 'stalemate', winner: null };
+  if (chess.game_over()) return { reason: 'draw', winner: null };
+  return null;
+}
+
+/** Строка для таблицы games */
+function gameRow(chess, { white, black, control, reason, winner }) {
+  const result = resultCode(winner);
+  chess.header(
+    'Event', 'Premove',
+    'Date', new Date().toISOString().slice(0, 10).replace(/-/g, '.'),
+    'White', white,
+    'Black', black,
+    'Result', result,
+    'TimeControl', control,
+    'Termination', reason,
+  );
+  return { white_name: white, black_name: black, result, time_control: control, pgn: chess.pgn() };
+}
+
+/* ---------- Статика ---------- */
+
 // Раздаём только папку public
 app.use(express.static(path.join(__dirname, 'public')));
 
@@ -51,11 +124,14 @@ const CONTROL_BY_KEY = new Map(CONTROLS.map((c) => [c.key, c]));
 const CONTROLS_PUBLIC = CONTROLS.map(({ key, label, group }) => ({ key, label, group }));
 const DEFAULT_CONTROL = '5+0';
 
+// Сколько открытых вызовов показывать в лобби
+const LOBBY_LIMIT = 30;
+
 /**
  * Комнаты в памяти:
  * roomId -> {
  *   chess: Chess,                       — единственный источник правды о позиции
- *   seats: { w, b },                    — { pid, sid } или null
+ *   seats: { w, b },                    — { pid, sid, name } или null
  *   control: объект из CONTROLS,
  *   clock: { w, b },                    — остаток времени (мс) на момент lastTick
  *   lastTick: number,                   — момент последнего хода (мс)
@@ -63,6 +139,8 @@ const DEFAULT_CONTROL = '5+0';
  *   result: { reason, winner } | null,  — итог партии (время, сдача, соглашение)
  *   votes: Map<color, controlKey>,      — голоса за реванш
  *   drawOffer: 'w' | 'b' | null,        — кто предложил ничью
+ *   gameId, saveState,                  — запись партии в базе
+ *   createdAt,
  *   flagTimer, cleanupTimer
  * }
  */
@@ -104,6 +182,8 @@ function resetGame(room) {
   room.result = null;
   room.votes = new Map();
   room.drawOffer = null;
+  room.gameId = null;
+  room.saveState = null; // null | 'pending' | 'saved' | 'failed' | 'off'
   const ms = hasClock(room) ? room.control.initial * 60 * 1000 : 0;
   room.clock = { w: ms, b: ms };
   room.lastTick = 0;
@@ -120,6 +200,9 @@ function createRoom() {
     result: null,
     votes: new Map(),
     drawOffer: null,
+    gameId: null,
+    saveState: null,
+    createdAt: Date.now(),
     flagTimer: null,
     cleanupTimer: null,
   };
@@ -176,7 +259,68 @@ function snapshot(room) {
     status: { over: isOver(room), reason, winner },
     votes: { w: room.votes.has('w'), b: room.votes.has('b') },
     drawOffer: room.drawOffer,
+    gameId: room.gameId,
+    saveState: room.saveState,
   };
+}
+
+/** Открытые вызовы: один игрок в сети, второе место свободно, партия не окончена */
+function lobbyList() {
+  const list = [];
+  for (const [id, room] of rooms) {
+    const { w, b } = room.seats;
+    if (Boolean(w) === Boolean(b) || isOver(room)) continue;
+    const host = w || b;
+    // Хозяин отключился или сейчас играет с ботом — вызов не показываем
+    if (!host.sid || io.sockets.sockets.get(host.sid)?.data.away) continue;
+    list.push({
+      room: id,
+      name: host.name,
+      color: w ? 'w' : 'b',
+      control: room.control.key,
+      createdAt: room.createdAt,
+    });
+  }
+  return list.sort((a, b) => b.createdAt - a.createdAt).slice(0, LOBBY_LIMIT);
+}
+
+let lastLobby = '[]';
+function broadcastLobby() {
+  const list = lobbyList();
+  const json = JSON.stringify(list);
+  if (json === lastLobby) return;
+  lastLobby = json;
+  io.emit('lobby', list);
+}
+
+/** Сохранить оконченную онлайн-партию (один раз, только если играли двое) */
+function saveRoomGame(roomId) {
+  const room = rooms.get(roomId);
+  if (!room || room.saveState || !isOver(room)) return;
+  const { w, b } = room.seats;
+  if (!w || !b || room.chess.history().length === 0) return;
+
+  if (!supabase) {
+    room.saveState = 'off';
+    return;
+  }
+
+  const outcome = room.result || boardOutcome(room.chess);
+  const chess = room.chess; // после реванша здесь будет уже другой объект
+  room.saveState = 'pending';
+
+  insertGame(gameRow(chess, {
+    white: w.name,
+    black: b.name,
+    control: room.control.key,
+    reason: outcome.reason,
+    winner: outcome.winner,
+  })).then((id) => {
+    if (room.chess !== chess) return; // уже началась новая партия
+    room.gameId = id;
+    room.saveState = id ? 'saved' : 'failed';
+    broadcastState(roomId);
+  });
 }
 
 /** Планируем «время вышло» для стороны, которая сейчас думает */
@@ -203,6 +347,7 @@ function finish(roomId, result) {
   room.result = result;
   room.drawOffer = null;
   clearFlag(room);
+  saveRoomGame(roomId);
   broadcastState(roomId);
 }
 
@@ -210,6 +355,7 @@ function broadcastState(roomId) {
   const room = rooms.get(roomId);
   if (!room) return;
   io.to(roomId).emit('state', snapshot(room));
+  broadcastLobby();
 }
 
 /** Рассылаем всем в комнате, занято ли место белых и чёрных и подключён ли игрок */
@@ -219,8 +365,10 @@ function broadcastPresence(roomId) {
   const info = (seat) => ({
     taken: Boolean(seat),
     online: Boolean(seat && seat.sid),
+    name: seat ? seat.name : null,
   });
   io.to(roomId).emit('presence', { w: info(room.seats.w), b: info(room.seats.b) });
+  broadcastLobby();
 }
 
 /** Отправить конкретному сокету полное состояние вместе с его цветом */
@@ -252,6 +400,7 @@ function scheduleCleanup(roomId) {
     if (size === 0) {
       clearFlag(room);
       rooms.delete(roomId);
+      broadcastLobby();
     }
   }, CLEANUP_MS);
 }
@@ -279,7 +428,29 @@ function leaveCurrentRoom(socket) {
 }
 
 io.on('connection', (socket) => {
-  // Вход в комнату: { room, pid }
+  socket.emit('hello', { controls: CONTROLS_PUBLIC });
+  socket.emit('lobby', lobbyList());
+
+  // Ушёл в лобби или в просмотр партии
+  socket.on('leaveRoom', () => leaveCurrentRoom(socket));
+
+  // Играет с ботом: место в комнате остаётся, но вызов скрыт из лобби
+  socket.on('setAway', () => {
+    socket.data.away = true;
+    broadcastLobby();
+  });
+
+  // Смена ника во время пребывания в комнате
+  socket.on('setName', (value) => {
+    const roomId = socket.data.room;
+    const room = roomId ? rooms.get(roomId) : null;
+    const seat = room && socket.data.color ? room.seats[socket.data.color] : null;
+    if (!seat) return;
+    seat.name = cleanName(value);
+    broadcastPresence(roomId);
+  });
+
+  // Вход в комнату: { room, pid, name, control }
   socket.on('joinRoom', (payload) => {
     const roomId = payload && payload.room;
     const pid = payload && payload.pid;
@@ -290,7 +461,15 @@ io.on('connection', (socket) => {
     }
 
     leaveCurrentRoom(socket);
+    const isNew = !rooms.has(roomId);
     const room = getRoom(roomId);
+
+    // Контроль из лобби применяется только при создании комнаты
+    const wanted = typeof payload.control === 'string' && CONTROL_BY_KEY.get(payload.control);
+    if (isNew && wanted) {
+      room.control = wanted;
+      resetGame(room);
+    }
 
     // Распределение цветов:
     // 1) тот же pid возвращает свой цвет (перезагрузка страницы);
@@ -303,11 +482,13 @@ io.on('connection', (socket) => {
     else if (!room.seats.b) color = 'b';
 
     if (color) {
-      if (!room.seats[color]) room.seats[color] = { pid, sid: null };
+      if (!room.seats[color]) room.seats[color] = { pid, sid: null, name: 'Аноним' };
       room.seats[color].sid = socket.id;
+      room.seats[color].name = cleanName(payload.name);
     }
 
     socket.data.room = roomId;
+    socket.data.away = false;
     socket.data.color = color;
     socket.join(roomId);
 
@@ -381,6 +562,7 @@ io.on('connection', (socket) => {
     }
 
     scheduleFlag(roomId);
+    saveRoomGame(roomId); // мат, пат или ничья по правилам
     broadcastState(roomId);
   });
 
@@ -471,6 +653,93 @@ io.on('connection', (socket) => {
   socket.on('disconnect', () => leaveCurrentRoom(socket));
 });
 app.get('/health', (req, res) => res.status(200).send('OK'));
+
+/* ---------- API партий ---------- */
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const LIST_COLUMNS = 'id, white_name, black_name, result, time_control, created_at';
+const BOT_NAMES = { novice: 'Бот (Новичок)', amateur: 'Бот (Любитель)', master: 'Бот (Мастер)' };
+
+function requireDb(req, res, next) {
+  if (supabase) return next();
+  res.status(503).json({ error: 'База партий не подключена' });
+}
+
+// 15 свежих партий
+app.get('/api/games', requireDb, async (req, res) => {
+  try {
+    const { data, error } = await supabase
+      .from('games')
+      .select(LIST_COLUMNS)
+      .order('created_at', { ascending: false })
+      .limit(15);
+    if (error) throw error;
+    res.json({ games: data });
+  } catch (err) {
+    console.error('Не удалось получить список партий:', err.message);
+    res.status(502).json({ error: 'База временно недоступна' });
+  }
+});
+
+// Одна партия для разбора
+app.get('/api/games/:id', requireDb, async (req, res) => {
+  if (!UUID_RE.test(req.params.id)) return res.status(404).json({ error: 'Партия не найдена' });
+  try {
+    const { data, error } = await supabase
+      .from('games')
+      .select(`${LIST_COLUMNS}, pgn`)
+      .eq('id', req.params.id)
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) return res.status(404).json({ error: 'Партия не найдена' });
+
+    const chess = new Chess();
+    if (!chess.load_pgn(data.pgn || '')) return res.status(422).json({ error: 'Запись партии повреждена' });
+    const { pgn, ...game } = data;
+    res.json({ game: { ...game, moves: chess.history(), reason: chess.header().Termination || null } });
+  } catch (err) {
+    console.error('Не удалось получить партию:', err.message);
+    res.status(502).json({ error: 'База временно недоступна' });
+  }
+});
+
+// Не больше 10 сохранений партий с ботом в минуту с одного адреса
+const botSaves = new Map();
+setInterval(() => botSaves.clear(), 60 * 1000).unref();
+
+// Партия с ботом идёт в браузере, поэтому клиент присылает ходы, а сервер их перепроверяет
+app.post('/api/games', requireDb, express.json({ limit: '16kb' }), async (req, res) => {
+  const count = (botSaves.get(req.ip) || 0) + 1;
+  botSaves.set(req.ip, count);
+  if (count > 10) return res.status(429).json({ error: 'Слишком много запросов' });
+
+  const { moves, name, level, reason } = req.body || {};
+  if (!Array.isArray(moves) || moves.length === 0 || moves.length > 1000 ||
+      !Object.prototype.hasOwnProperty.call(BOT_NAMES, level)) {
+    return res.status(400).json({ error: 'Некорректные данные партии' });
+  }
+
+  const chess = new Chess();
+  for (const san of moves) {
+    if (typeof san !== 'string' || san.length > 10 || !chess.move(san)) {
+      return res.status(400).json({ error: 'Недопустимый ход в партии' });
+    }
+  }
+
+  let outcome = boardOutcome(chess);
+  if (!outcome && reason === 'resign') outcome = { reason: 'resign', winner: 'b' }; // игрок всегда белыми
+  if (!outcome && reason === 'agreement') outcome = { reason: 'agreement', winner: null };
+  if (!outcome) return res.status(400).json({ error: 'Партия не окончена' });
+
+  const id = await insertGame(gameRow(chess, {
+    white: cleanName(name),
+    black: BOT_NAMES[level],
+    control: 'none',
+    ...outcome,
+  }));
+  if (!id) return res.status(502).json({ error: 'Не удалось сохранить партию' });
+  res.status(201).json({ id });
+});
 
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => {

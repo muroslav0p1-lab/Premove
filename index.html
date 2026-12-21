@@ -1,0 +1,2555 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+    <title>Premove — Шахматы онлайн</title>
+
+    <!-- Chessground (Lichess): базовые стили, тема доски brown и фигуры cburnett -->
+    <link rel="stylesheet" href="/libs/chessground/assets/chessground.base.css">
+    <link rel="stylesheet" href="/libs/chessground/assets/chessground.brown.css">
+    <link rel="stylesheet" href="/libs/chessground/assets/chessground.cburnett.css">
+
+    <style>
+        :root {
+            --bg: #161512;
+            --panel: #262421;
+            --panel-2: #302e2b;
+            --text: #bababa;
+            --text-strong: #ffffff;
+            --muted: #7f7d7a;
+            --accent: #629924;
+            --accent-hover: #74b02c;
+            --danger: #e0584f;
+            --danger-hover: #c94a42;
+            --clock-bg: #302e2b;
+            --clock-active: #e8e6e3;
+            --eval-white: #f0f0f0;
+            --eval-black: #3d3b38;
+        }
+
+        * { box-sizing: border-box; }
+
+        [hidden] { display: none !important; }
+
+        html, body {
+            margin: 0;
+            height: 100%;
+            overflow: hidden;
+        }
+
+        body {
+            display: flex;
+            flex-direction: column;
+            height: 100dvh;
+            background: var(--bg);
+            color: var(--text);
+            font-family: "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            overscroll-behavior: none;
+            -webkit-user-select: none;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        /* Шапка */
+        header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 8px 14px;
+            background: var(--panel);
+            border-bottom: 1px solid #1d1c1a;
+        }
+
+        .brand {
+            display: flex;
+            align-items: baseline;
+            gap: 10px;
+        }
+
+        header h1 {
+            margin: 0;
+            font-size: 18px;
+            letter-spacing: 2px;
+            color: var(--text-strong);
+        }
+
+        header .tagline {
+            color: var(--muted);
+            font-size: 13px;
+        }
+
+        .icon-btn {
+            width: 36px;
+            height: 36px;
+            border: none;
+            border-radius: 6px;
+            background: var(--panel-2);
+            color: var(--text-strong);
+            font-size: 18px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .icon-btn:hover { background: #3a3835; }
+
+        /* Основной контейнер: на телефоне — колонка, без прокрутки страницы */
+        .app {
+            flex: 1;
+            min-height: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            padding: 6px 8px max(6px, env(safe-area-inset-bottom));
+        }
+
+        /* Колонка с часами и доской */
+        .stage {
+            width: min(96vw, 52vh);
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            flex: none;
+        }
+
+        /* Строка: полоска оценки слева, доска справа */
+        .board-row {
+            display: flex;
+            align-items: stretch;
+            gap: 6px;
+            width: 100%;
+        }
+
+        /* Полоска оценки (видна только в режиме анализа) */
+        .eval-bar {
+            display: none;
+            position: relative;
+            width: 22px;
+            flex: none;
+            border-radius: 4px;
+            overflow: hidden;
+            background: var(--eval-black);
+        }
+
+        .eval-bar.on { display: block; }
+
+        .eval-fill {
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            height: 50%;
+            background: var(--eval-white);
+            transition: height 0.3s ease;
+        }
+
+        .eval-label {
+            position: absolute;
+            left: 0;
+            right: 0;
+            text-align: center;
+            font-size: 11px;
+            font-weight: 700;
+            padding: 4px 0;
+            font-family: Consolas, "Courier New", monospace;
+            pointer-events: none;
+        }
+
+        .eval-label.top { top: 0; color: #cfcfcf; }
+        .eval-label.bottom { bottom: 0; color: #161512; }
+
+        /* Доска. touch-action: none — при перетаскивании фигур экран не скроллится */
+        .board-wrap {
+            flex: 1;
+            min-width: 0;
+            aspect-ratio: 1 / 1;
+            position: relative;
+            border-radius: 4px;
+            overflow: hidden;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+            touch-action: none;
+        }
+
+        .board-wrap, .board-wrap * {
+            touch-action: none;
+        }
+
+        .board-wrap .cg-wrap {
+            position: relative;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* Плашки часов в стиле Chess.com */
+        .clock {
+            height: 50px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 0 14px;
+            background: var(--clock-bg);
+            border-radius: 6px;
+            transition: background 0.2s ease, color 0.2s ease;
+        }
+
+        .clock .name {
+            font-size: 14px;
+            color: var(--muted);
+        }
+
+        .clock .time {
+            font-family: Consolas, "Roboto Mono", "Courier New", monospace;
+            font-size: 26px;
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+            letter-spacing: 1px;
+            color: #e6e6e6;
+        }
+
+        .clock.active {
+            background: var(--clock-active);
+        }
+
+        .clock.active .name {
+            color: #4a4844;
+        }
+
+        .clock.active .time {
+            color: #161512;
+        }
+
+        .clock.low {
+            background: var(--danger);
+        }
+
+        .clock.low .name,
+        .clock.low .time {
+            color: #fff;
+        }
+
+        /* Панель управления */
+        .panel {
+            width: min(96vw, 520px);
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            min-height: 0;
+            overflow-y: auto;
+        }
+
+        .card {
+            background: var(--panel);
+            border-radius: 8px;
+            padding: 8px 12px;
+            flex: none;
+        }
+
+        .status {
+            font-size: 17px;
+            font-weight: 600;
+            color: var(--text-strong);
+        }
+
+        .sub {
+            font-size: 13px;
+            color: var(--muted);
+            min-height: 1.1em;
+            margin-top: 2px;
+        }
+
+        .label {
+            font-size: 11px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: var(--muted);
+            margin-bottom: 4px;
+        }
+
+        .row-between {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .mono {
+            font-family: Consolas, "Courier New", monospace;
+            font-size: 14px;
+            color: var(--text-strong);
+        }
+
+        select {
+            width: 100%;
+            padding: 9px 10px;
+            font-size: 15px;
+            border: none;
+            border-radius: 6px;
+            background: var(--panel-2);
+            color: var(--text-strong);
+        }
+
+        select:disabled {
+            opacity: 0.5;
+        }
+
+        .notice {
+            font-size: 13px;
+            color: var(--danger);
+            min-height: 1.1em;
+            flex: none;
+        }
+
+        .row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+        }
+
+        .btn {
+            width: 100%;
+            padding: 11px 12px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            border: none;
+            border-radius: 6px;
+            background: var(--accent);
+            color: #fff;
+            transition: background 0.15s ease, opacity 0.15s ease;
+        }
+
+        .btn:hover:not(:disabled) { background: var(--accent-hover); }
+
+        .btn:disabled {
+            opacity: 0.4;
+            cursor: not-allowed;
+        }
+
+        .btn.ghost {
+            background: var(--panel-2);
+            color: var(--text);
+        }
+
+        .btn.ghost:hover:not(:disabled) { background: #3a3835; }
+
+        .btn.danger {
+            background: #6b2e2a;
+        }
+
+        .btn.danger:hover:not(:disabled) { background: var(--danger-hover); }
+
+        .btn.danger.armed {
+            background: var(--danger);
+        }
+
+        .btn.small {
+            padding: 9px 10px;
+            font-size: 13px;
+        }
+
+        .offer-text {
+            font-size: 14px;
+            color: var(--text-strong);
+            margin-bottom: 8px;
+        }
+
+        /* Навигация по ходам в режиме анализа */
+        .nav-row {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 6px;
+        }
+
+        .nav-btn {
+            padding: 9px 0;
+            font-size: 16px;
+            font-weight: 700;
+            border: none;
+            border-radius: 6px;
+            background: var(--panel-2);
+            color: var(--text-strong);
+            cursor: pointer;
+        }
+
+        .nav-btn:hover:not(:disabled) { background: #3a3835; }
+        .nav-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+        .best-line {
+            font-size: 14px;
+            color: var(--text-strong);
+            margin: 4px 0 6px;
+        }
+
+        .best-line .arrow-dot {
+            display: inline-block;
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: #15781b;
+            margin-right: 6px;
+            vertical-align: middle;
+        }
+
+        .last-cls {
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--text-strong);
+        }
+
+        .stack {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .moves-card { display: none; }
+
+        .moves {
+            font-family: Consolas, "Courier New", monospace;
+            font-size: 14px;
+            line-height: 1.7;
+            overflow-y: auto;
+            color: var(--text);
+            min-height: 1.6em;
+            white-space: pre-wrap;
+        }
+
+        .moves .num {
+            color: var(--muted);
+            margin-right: 4px;
+        }
+
+        .mv {
+            display: inline-block;
+            padding: 0 4px;
+            border-radius: 3px;
+        }
+
+        .mv.clickable { cursor: pointer; }
+        .mv.clickable:hover { background: #3a3835; }
+        .mv.active { background: #4a4844; color: var(--text-strong); }
+
+        /* Цвета классификации ходов (как на Lichess / Chess.com) */
+        .cls-brilliant  { color: #1baca6; }
+        .cls-best       { color: #96bc4b; }
+        .cls-excellent  { color: #96af8b; }
+        .cls-inaccuracy { color: #f7c631; }
+        .cls-mistake    { color: #ffa459; }
+        .cls-blunder    { color: #fa412d; }
+
+        .cls-badge {
+            margin-left: 2px;
+            font-weight: 700;
+        }
+
+        /* Модальное окно превращения пешки */
+        .modal {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.6);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 50;
+            padding: 12px;
+        }
+
+        .modal.open { display: flex; }
+
+        .modal-box {
+            background: var(--panel);
+            padding: 16px;
+            border-radius: 10px;
+            text-align: center;
+            width: min(92vw, 360px);
+        }
+
+        .modal-box h3 {
+            margin: 0 0 4px 0;
+            font-size: 16px;
+            color: var(--text-strong);
+        }
+
+        .promo-options {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 8px;
+            margin: 12px 0;
+        }
+
+        .promo-btn {
+            background: var(--panel-2);
+            border: none;
+            border-radius: 8px;
+            padding: 6px 0;
+            font-size: 40px;
+            line-height: 1.1;
+            color: #f0f0f0;
+            cursor: pointer;
+        }
+
+        .promo-btn:hover { background: #3a3835; }
+
+        /* Ник, лобби, списки партий */
+        .header-actions { display: flex; align-items: center; gap: 6px; min-width: 0; }
+
+        .nick-btn, .head-btn {
+            height: 36px;
+            border: none;
+            border-radius: 6px;
+            background: var(--panel-2);
+            color: var(--text-strong);
+            font-size: 13px;
+            font-weight: 600;
+            padding: 0 10px;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+
+        .nick-btn { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+        .nick-btn:hover, .head-btn:hover { background: #3a3835; }
+
+        .clock .name {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            padding-right: 8px;
+        }
+
+        .list {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            overflow-y: auto;
+        }
+
+        .lobby-list { max-height: 150px; margin-top: 6px; }
+        .history-list { max-height: 60dvh; margin: 10px 0; text-align: left; }
+
+        .item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            width: 100%;
+            padding: 7px 8px;
+            border: none;
+            border-radius: 6px;
+            background: var(--panel-2);
+            color: var(--text);
+            font: inherit;
+            font-size: 13px;
+            text-align: left;
+            cursor: pointer;
+            flex: none;
+        }
+
+        .item:hover { background: #3a3835; }
+        .item .who { color: var(--text-strong); min-width: 0; overflow-wrap: anywhere; }
+        .item .meta { color: var(--muted); white-space: nowrap; text-align: right; }
+        .item .join { color: var(--accent-hover); font-weight: 700; }
+
+        .text-input {
+            width: 100%;
+            margin: 10px 0;
+            padding: 10px;
+            font-size: 16px;
+            border: none;
+            border-radius: 6px;
+            background: var(--panel-2);
+            color: var(--text-strong);
+        }
+
+        .stack-gap { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+
+        .head-btn .short { display: none; }
+
+        @media (max-width: 520px) {
+            .head-btn .long { display: none; }
+            .head-btn .short { display: inline; }
+            header .tagline { display: none; }
+            header { padding: 8px; }
+            header h1 { font-size: 15px; letter-spacing: 1px; }
+            .nick-btn { max-width: 110px; }
+        }
+
+        /* Телефон, главный экран: доска меньше и без часов, чтобы лобби было видно сразу */
+        @media (max-width: 899px) {
+            body.home .stage { width: min(80vw, 34vh); }
+            body.home .clock { display: none; }
+        }
+
+        /* Десктоп: доска слева с часами, панель справа */
+        @media (min-width: 900px) {
+            header {
+                padding: 14px 28px;
+            }
+
+            header h1 { font-size: 22px; }
+
+            .app {
+                flex-direction: row;
+                gap: 28px;
+                padding: 20px;
+            }
+
+            .stage {
+                width: min(72vh, 600px);
+            }
+
+            .panel {
+                width: 300px;
+                max-height: calc(100dvh - 140px);
+            }
+
+            .moves-card {
+                display: flex;
+                flex-direction: column;
+                flex: 1;
+                min-height: 120px;
+            }
+
+            .moves { flex: 1; }
+
+            .clock { height: 56px; }
+
+            .clock .time { font-size: 30px; }
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <div class="brand">
+            <h1>PREMOVE ♟️</h1>
+            <span class="tagline">онлайн-шахматы</span>
+        </div>
+        <div class="header-actions">
+            <button id="nickBtn" class="nick-btn" title="Изменить ник"></button>
+            <button id="historyBtn" class="head-btn" title="Последние партии"><span class="long">Последние п</span><span class="short">П</span>артии</button>
+            <button id="soundBtn" class="icon-btn" title="Звук вкл/выкл">🔊</button>
+        </div>
+    </header>
+
+    <main class="app">
+        <section class="stage">
+            <div id="clockTop" class="clock">
+                <span id="nameTop" class="name">Соперник</span>
+                <span id="timeTop" class="time">--:--</span>
+            </div>
+
+            <div class="board-row">
+                <div id="evalBar" class="eval-bar">
+                    <div id="evalFill" class="eval-fill"></div>
+                    <span id="evalTop" class="eval-label top"></span>
+                    <span id="evalBottom" class="eval-label bottom"></span>
+                </div>
+
+                <!-- Классы brown/cburnett — тема доски и набор фигур Lichess -->
+                <div class="board-wrap brown cburnett">
+                    <div id="board" class="cg-wrap"></div>
+                </div>
+            </div>
+
+            <div id="clockBottom" class="clock">
+                <span id="nameBottom" class="name">Вы</span>
+                <span id="timeBottom" class="time">--:--</span>
+            </div>
+        </section>
+
+        <aside class="panel">
+            <div class="card">
+                <div id="status" class="status">Подключение...</div>
+                <div id="role" class="sub"></div>
+                <div id="presence" class="sub"></div>
+            </div>
+
+            <!-- Лобби: видно на главном экране, когда вы не в комнате -->
+            <div id="lobbyCard" class="card" hidden>
+                <button id="createBtn" class="btn">Создать игру</button>
+                <div class="label" style="margin-top:10px;margin-bottom:0;">Открытые игры</div>
+                <div id="lobbyList" class="list lobby-list"></div>
+            </div>
+
+            <div id="premoveCard" class="card">
+                <div class="row-between">
+                    <span class="label">Премув</span>
+                    <span id="premoveInfo" class="mono">Нет</span>
+                </div>
+                <button id="cancelPre" class="btn ghost" disabled>Отменить премув (Esc)</button>
+            </div>
+
+            <div class="card">
+                <div class="label">Контроль времени</div>
+                <select id="control" disabled></select>
+            </div>
+
+            <button id="copyBtn" class="btn">Пригласить друга</button>
+            <button id="homeBtn" class="btn ghost small" style="flex:none;" hidden>← К списку открытых игр</button>
+
+            <div class="row">
+                <button id="rematchBtn" class="btn" disabled>Реванш</button>
+                <button id="analysisBtn" class="btn ghost" hidden>Анализ партии</button>
+            </div>
+
+            <div class="row">
+                <button id="resignBtn" class="btn danger" disabled>Сдаться</button>
+                <button id="drawBtn" class="btn ghost" disabled>Предложить ничью</button>
+            </div>
+
+            <div id="drawOfferCard" class="card" hidden>
+                <div id="drawOfferText" class="offer-text">Соперник предлагает ничью</div>
+                <div class="row">
+                    <button id="acceptDrawBtn" class="btn small">Принять</button>
+                    <button id="declineDrawBtn" class="btn small ghost">Отклонить</button>
+                </div>
+            </div>
+
+            <!-- Панель анализа: открывается кнопкой «Анализ партии» после окончания партии -->
+            <div id="analysisCard" class="card" hidden>
+                <div class="label">Анализ партии (Stockfish в браузере)</div>
+                <div id="analysisProgress" class="sub">Движок не запущен</div>
+                <div id="bestLine" class="best-line" hidden>
+                    <span class="arrow-dot"></span><span id="bestMoveText">—</span>
+                </div>
+                <div id="lastClass" class="last-cls"></div>
+                <div class="nav-row" style="margin-top:8px;">
+                    <button id="navStart" class="nav-btn" title="В начало">|&lt;</button>
+                    <button id="navPrev" class="nav-btn" title="Назад">&lt;</button>
+                    <button id="navNext" class="nav-btn" title="Вперёд">&gt;</button>
+                    <button id="navEnd" class="nav-btn" title="В конец">&gt;|</button>
+                </div>
+                <button id="shareBtn" class="btn small" style="margin-top:8px;" hidden>Скопировать ссылку на разбор</button>
+                <button id="exitAnalysisBtn" class="btn ghost small" style="margin-top:8px;">Выйти из анализа</button>
+            </div>
+
+            <div class="card">
+                <div class="label">Игра с ботом</div>
+                <div class="row">
+                    <select id="botLevel">
+                        <option value="novice">Новичок</option>
+                        <option value="amateur" selected>Любитель</option>
+                        <option value="master">Мастер</option>
+                    </select>
+                    <button id="botBtn" class="btn small">Играть с ботом</button>
+                </div>
+            </div>
+
+            <div id="notice" class="notice"></div>
+
+            <div class="card moves-card">
+                <div class="label">Ходы</div>
+                <div id="moves" class="moves"></div>
+            </div>
+        </aside>
+    </main>
+
+    <!-- Окно выбора фигуры при превращении пешки -->
+    <div id="promoModal" class="modal">
+        <div class="modal-box">
+            <h3>Превращение пешки</h3>
+            <div class="sub">Выберите фигуру</div>
+            <div id="promoOptions" class="promo-options"></div>
+            <button id="promoCancel" class="btn ghost small">Отмена</button>
+        </div>
+    </div>
+
+    <!-- Окно окончания партии -->
+    <div id="endModal" class="modal">
+        <div class="modal-box">
+            <h3 id="endTitle">Партия окончена</h3>
+            <div id="endPlayers" class="sub"></div>
+            <div class="stack-gap">
+                <button id="endAnalysisBtn" class="btn">Анализ партии</button>
+                <button id="endShareBtn" class="btn ghost">Скопировать ссылку на разбор</button>
+                <button id="endRematchBtn" class="btn ghost">Реванш</button>
+                <button id="endCloseBtn" class="btn ghost small">Закрыть</button>
+            </div>
+            <div id="endNote" class="sub"></div>
+        </div>
+    </div>
+
+    <div id="nickModal" class="modal">
+        <form id="nickForm" class="modal-box">
+            <h3>Ваш ник</h3>
+            <input id="nickInput" class="text-input" maxlength="20" autocomplete="off">
+            <div class="row">
+                <button type="submit" class="btn small">Сохранить</button>
+                <button type="button" id="nickCancel" class="btn small ghost">Отмена</button>
+            </div>
+        </form>
+    </div>
+
+    <div id="historyModal" class="modal">
+        <div class="modal-box" style="width:min(94vw, 460px);">
+            <h3>Последние партии</h3>
+            <div id="historyList" class="list history-list"></div>
+            <button id="historyClose" class="btn ghost small">Закрыть</button>
+        </div>
+    </div>
+
+    <!-- Socket.io клиент раздаётся самим сервером; chess.js — из /libs (та же версия, что на сервере) -->
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="/libs/chess.js/chess.js"></script>
+
+    <script type="module">
+        // Chessground — ES-модуль из node_modules, раздаётся через /libs
+        import { Chessground } from '/libs/chessground/dist/chessground.js';
+
+        /* =========================================================
+           КОНСТАНТЫ И ПАРАМЕТРЫ
+           ========================================================= */
+
+        // Настройки бота: глубина поиска, лимит времени (мс), доля случайных ходов для новичка
+        const BOT_LEVELS = {
+            novice:  { label: 'Новичок',  depth: 1, timeMs: 450, randomChance: 0.3 },
+            amateur: { label: 'Любитель', depth: 2, timeMs: 600, randomChance: 0.05 },
+            master:  { label: 'Мастер',   depth: 4, timeMs: 750, randomChance: 0 },
+        };
+        const BOT_DELAY_MS = 250;
+
+        const PIECE_VAL = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 0 };
+        const MATE_SCORE = 100000;
+
+        // Анализ: время Stockfish на одну позицию (мс)
+        const ANALYSIS_MS = 400;
+
+        // Подписи и значки классификации ходов
+        const CLS_LABEL = {
+            brilliant: 'Бриллиантовый ход',
+            best: 'Лучший ход',
+            excellent: 'Отлично',
+            inaccuracy: 'Неточность',
+            mistake: 'Ошибка',
+            blunder: 'Зевок',
+        };
+        const CLS_SYMBOL = {
+            brilliant: '!!',
+            best: '★',
+            excellent: '!',
+            inaccuracy: '?!',
+            mistake: '?',
+            blunder: '??',
+        };
+
+        // Символы фигур для окна превращения (белые и чёрные)
+        const PIECE_SYMBOL = {
+            w: { q: '♕', r: '♖', b: '♗', n: '♘' },
+            b: { q: '♛', r: '♜', b: '♝', n: '♞' },
+        };
+
+        /* =========================================================
+           ИДЕНТИФИКАТОРЫ КОМНАТЫ И ВКЛАДКИ
+           ========================================================= */
+
+        const params = new URLSearchParams(window.location.search);
+        const reviewParam = params.get('game');   // ссылка на разбор сохранённой партии
+        let roomId = reviewParam ? null : params.get('room');
+        if (roomId && !/^[a-z0-9]{1,16}$/i.test(roomId)) roomId = null;
+        // roomId === null — главный экран с лобби
+
+        // Постоянный идентификатор вкладки: переживает перезагрузку
+        let pid = sessionStorage.getItem('premove_pid');
+        if (!pid) {
+            pid = Math.random().toString(36).slice(2) + Date.now().toString(36);
+            sessionStorage.setItem('premove_pid', pid);
+        }
+
+        /* ---------- Никнейм ---------- */
+
+        function cleanName(value) {
+            return String(value || '').replace(/[^\p{L}\p{N} _.\-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 20).trim();
+        }
+
+        function loadNick() {
+            let saved = '';
+            try { saved = cleanName(localStorage.getItem('premove_nick')); } catch { /* хранилище недоступно */ }
+            if (saved) return saved;
+            const fresh = 'Player_' + Math.floor(100 + Math.random() * 900);
+            try { localStorage.setItem('premove_nick', fresh); } catch { /* не критично */ }
+            return fresh;
+        }
+
+        let nick = loadNick();
+
+        const socket = io();
+        const game = new Chess();   // локальная копия позиции для проверки и отрисовки
+
+        /* =========================================================
+           СОСТОЯНИЕ КЛИЕНТА
+           ========================================================= */
+
+        let mode = 'online';        // 'online' | 'bot' | 'review' (просмотр сохранённой партии)
+        let botLevel = 'amateur';
+        let botTimer = null;
+        let botThinking = false;
+
+        let connected = false;
+        let joined = false;
+        let myColor = null;         // 'w' | 'b' | null (зритель)
+        let premove = null;         // { from, to, promotion }
+        let lastMove = null;        // { from, to }
+        let movesList = [];         // SAN-ходы партии
+        let presence = null;        // { w: {taken, online}, b: {taken, online} }
+        let notice = '';
+        let gameStatus = null;      // { over, reason, winner }
+        let controlKey = null;
+        let controls = [];
+        let votes = { w: false, b: false };
+        let drawOffer = null;       // 'w' | 'b' | null
+        let clockState = null;      // { w, b, running, enabled, at, receivedAt }
+
+        let resignArmed = false;
+        let resignTimer = null;
+        let endPlayed = false;
+        let lastTickSec = null;
+        let promoCallback = null;
+
+        // Лобби, сохранённые партии, окно окончания
+        let lobby = [];             // открытые вызовы
+        let pendingControl = '5+0'; // контроль для новой комнаты
+        let gameId = null;          // id партии в базе
+        let saveState = null;       // null | 'pending' | 'saved' | 'failed' | 'off'
+        let botSaveDone = false;
+        let botGameSeq = 0;         // отсекает ответы о прошлых партиях с ботом
+        let reviewNames = null;     // { w, b } для открытой по ссылке партии
+        let prevOver = null;        // для показа окна ровно в момент окончания
+        let pendingAnalysis = false;
+
+        // Режим анализа партии
+        let analysisMode = false;
+        let analysisIdx = 0;        // номер позиции (0 — начало партии)
+        let analysisJob = null;     // { key, fens, plies, evals, cls, done, total, status, error }
+        let analysisBusy = false;
+        const analysisCache = new Map();
+
+        /* =========================================================
+           ДОСКА (CHESSGROUND)
+           ========================================================= */
+
+        const cg = Chessground(document.getElementById('board'), {
+            fen: game.fen(),
+            orientation: 'white',
+            animation: { enabled: true, duration: 200 },
+            highlight: { lastMove: true, check: true },
+            draggable: { enabled: true, showGhost: true },
+            drawable: { enabled: true, visible: true, eraseOnClick: true, autoShapes: [] },
+            movable: {
+                free: false,
+                color: undefined,
+                dests: new Map(),
+                showDests: true,
+                events: { after: onUserMove },
+            },
+            premovable: {
+                enabled: false,
+                showDests: true,
+                events: { set: onPremoveSet, unset: onPremoveUnset },
+            },
+        });
+
+        function toCg(c) {
+            return c === 'w' ? 'white' : 'black';
+        }
+
+        /** Карта from -> [to, ...] для подсветки легальных ходов */
+        function toDests(g) {
+            const map = new Map();
+            for (const m of g.moves({ verbose: true })) {
+                if (!map.has(m.from)) map.set(m.from, []);
+                const arr = map.get(m.from);
+                if (!arr.includes(m.to)) arr.push(m.to);
+            }
+            return map;
+        }
+
+        /* =========================================================
+           ЗВУКИ (Web Audio API, без внешних файлов)
+           ========================================================= */
+
+        const Sound = (() => {
+            let ctx = null;
+            let enabled = localStorage.getItem('premove_sound') !== 'off';
+
+            function ensure() {
+                if (!ctx) {
+                    const AC = window.AudioContext || window.webkitAudioContext;
+                    if (!AC) return null;
+                    ctx = new AC();
+                }
+                if (ctx.state === 'suspended') ctx.resume();
+                return ctx;
+            }
+
+            // Огибающая громкости: быстрая атака и экспоненциальное затухание
+            function env(g, t, attack, decay, vol) {
+                g.gain.setValueAtTime(0.0001, t);
+                g.gain.exponentialRampToValueAtTime(vol, t + attack);
+                g.gain.exponentialRampToValueAtTime(0.0001, t + attack + decay);
+            }
+
+            // Тон с осциллятором (опционально с плавным изменением частоты)
+            function tone(freq, type, t, dur, vol, glideTo) {
+                const o = ctx.createOscillator();
+                const g = ctx.createGain();
+                o.type = type;
+                o.frequency.setValueAtTime(freq, t);
+                if (glideTo) o.frequency.exponentialRampToValueAtTime(glideTo, t + dur);
+                o.connect(g);
+                g.connect(ctx.destination);
+                env(g, t, 0.005, dur, vol);
+                o.start(t);
+                o.stop(t + dur + 0.05);
+            }
+
+            // Короткий шумовой всплеск через фильтр (стук, щелчок)
+            function noise(t, dur, filterType, freq, vol) {
+                const len = Math.floor(ctx.sampleRate * dur);
+                const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+                const data = buf.getChannelData(0);
+                for (let i = 0; i < len; i++) {
+                    data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+                }
+                const src = ctx.createBufferSource();
+                src.buffer = buf;
+                const f = ctx.createBiquadFilter();
+                f.type = filterType;
+                f.frequency.value = freq;
+                const g = ctx.createGain();
+                g.gain.value = vol;
+                src.connect(f);
+                f.connect(g);
+                g.connect(ctx.destination);
+                src.start(t);
+            }
+
+            function play(fn) {
+                if (!enabled) return;
+                const c = ensure();
+                if (!c) return;
+                fn(c.currentTime + 0.01);
+            }
+
+            return {
+                isOn: () => enabled,
+                unlock: () => ensure(),
+                toggle() {
+                    enabled = !enabled;
+                    localStorage.setItem('premove_sound', enabled ? 'on' : 'off');
+                    return enabled;
+                },
+                // Мягкий глухой стук дерева
+                move: () => play((t) => {
+                    tone(190, 'sine', t, 0.12, 0.35, 110);
+                    noise(t, 0.05, 'lowpass', 700, 0.25);
+                }),
+                // Взятие: два резких щелчка
+                capture: () => play((t) => {
+                    noise(t, 0.03, 'highpass', 1500, 0.5);
+                    noise(t + 0.045, 0.04, 'highpass', 1200, 0.6);
+                    tone(160, 'sine', t, 0.1, 0.3, 90);
+                }),
+                // Шах: короткий тревожный сигнал
+                check: () => play((t) => {
+                    tone(880, 'square', t, 0.12, 0.12);
+                    tone(660, 'square', t + 0.14, 0.18, 0.12);
+                }),
+                // Конец партии: финальный аккорд
+                end: () => play((t) => {
+                    [261.63, 329.63, 392.0, 523.25].forEach((f, i) => {
+                        tone(f, 'triangle', t + i * 0.03, 1.2, 0.18);
+                    });
+                }),
+                // Тиканье часов
+                tick: () => play((t) => {
+                    tone(1400, 'square', t, 0.02, 0.05);
+                }),
+            };
+        })();
+
+        // Звук хода по SAN: мат обрабатывается отдельно аккордом конца партии
+        function playSanSound(san) {
+            if (!san || san.includes('#')) return;
+            if (san.includes('+')) Sound.check();
+            else if (san.includes('x')) Sound.capture();
+            else Sound.move();
+        }
+
+        // Браузер разрешает звук только после жеста пользователя
+        document.addEventListener('pointerdown', () => Sound.unlock());
+
+        /* =========================================================
+           ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ПРАВИЛ
+           ========================================================= */
+
+        function isOver() {
+            return Boolean(gameStatus && gameStatus.over);
+        }
+
+        /** Аргумент для chess.js: без поля promotion, если превращения нет */
+        function moveArgs(m) {
+            return m.promotion
+                ? { from: m.from, to: m.to, promotion: m.promotion }
+                : { from: m.from, to: m.to };
+        }
+
+        /** Все легальные варианты хода from → to (с учётом видов превращения) */
+        function legalCandidates(chessInst, from, to) {
+            return chessInst.moves({ verbose: true }).filter((m) => m.from === from && m.to === to);
+        }
+
+        /** Копия позиции с очередью хода нашего цвета (для премувов) */
+        function createSimulation() {
+            if (myColor === null) return null;
+            const parts = game.fen().split(' ');
+            parts[1] = myColor;   // меняем очередь хода на нашу
+            parts[3] = '-';       // убираем взятие на проходе
+            const sim = new Chess();
+            return sim.load(parts.join(' ')) ? sim : null;
+        }
+
+        /* =========================================================
+           ПРЕВРАЩЕНИЕ ПЕШКИ
+           ========================================================= */
+
+        function openPromotion(color, cb) {
+            promoCallback = cb;
+            const wrap = document.getElementById('promoOptions');
+            wrap.innerHTML = '';
+            ['q', 'r', 'b', 'n'].forEach((p) => {
+                const btn = document.createElement('button');
+                btn.className = 'promo-btn';
+                btn.textContent = PIECE_SYMBOL[color][p];
+                btn.title = { q: 'Ферзь', r: 'Ладья', b: 'Слон', n: 'Конь' }[p];
+                btn.addEventListener('click', () => finishPromotion(p));
+                wrap.appendChild(btn);
+            });
+            document.getElementById('promoModal').classList.add('open');
+        }
+
+        function finishPromotion(promo) {
+            const cb = promoCallback;
+            promoCallback = null;
+            document.getElementById('promoModal').classList.remove('open');
+            if (cb) cb(promo);
+        }
+
+        /** Если кандидатов несколько (превращение), спрашиваем фигуру; иначе сразу отдаём ход */
+        function withPromotion(cands, color, done) {
+            if (!cands[0].promotion) return done(cands[0]);
+            openPromotion(color, (promo) => {
+                done(promo ? (cands.find((x) => x.promotion === promo) || null) : null);
+            });
+        }
+
+        document.getElementById('promoCancel').addEventListener('click', () => finishPromotion(null));
+        document.getElementById('promoModal').addEventListener('click', (e) => {
+            if (e.target.id === 'promoModal') finishPromotion(null);
+        });
+
+        /* =========================================================
+           ВЗАИМОДЕЙСТВИЕ С ДОСКОЙ (события Chessground)
+           ========================================================= */
+
+        /** Ход своей фигурой в свою очередь */
+        function onUserMove(from, to) {
+            if (myColor === null || isOver() || promoCallback || game.turn() !== myColor) {
+                render();
+                return;
+            }
+            const cands = legalCandidates(game, from, to);
+            if (!cands.length) {
+                render();
+                return;
+            }
+            withPromotion(cands, myColor, (m) => {
+                if (m) {
+                    premove = null;
+                    notice = '';
+                    commitMove(m.from, m.to, m.promotion);
+                }
+                render();
+            });
+        }
+
+        /** Премув: ход в чужую очередь, проверяем легальность в гипотетической позиции */
+        function onPremoveSet(from, to) {
+            if (myColor === null || isOver() || game.turn() === myColor) {
+                render();
+                return;
+            }
+            const sim = createSimulation();
+            const cands = sim ? legalCandidates(sim, from, to) : [];
+            if (!cands.length) {
+                premove = null;
+                render();
+                return;
+            }
+            withPromotion(cands, myColor, (m) => {
+                premove = m ? { from: m.from, to: m.to, promotion: m.promotion } : null;
+                notice = '';
+                render();
+            });
+        }
+
+        function onPremoveUnset() {
+            premove = null;
+            render();
+        }
+
+        /**
+         * Выполнить ход локально и отправить его: на сервер (онлайн) или боту (локальная партия).
+         * Возвращает объект хода chess.js или null.
+         */
+        function commitMove(from, to, promotion) {
+            const move = game.move(promotion ? { from, to, promotion } : { from, to });
+            if (!move) return null;
+
+            lastMove = { from: move.from, to: move.to };
+
+            if (mode === 'bot') {
+                movesList = game.history();
+                playSanSound(move.san);
+                updateLocalStatus();
+                scheduleBot();
+            } else {
+                socket.emit('move', { from, to, promotion: promotion || 'q' });
+            }
+            return move;
+        }
+
+        /** Выполнить премув, если теперь наша очередь */
+        function runPremove() {
+            if (!premove) return;
+            if (myColor === null || isOver()) {
+                premove = null;
+                return;
+            }
+            if (game.turn() !== myColor) return;
+
+            const planned = premove;
+            premove = null;
+
+            const move = commitMove(planned.from, planned.to, planned.promotion);
+            if (!move) notice = 'Премув отменён: ход стал невозможен';
+        }
+
+        /* =========================================================
+           ПРИМЕНЕНИЕ СОСТОЯНИЯ С СЕРВЕРА
+           ========================================================= */
+
+        function applyState(s, silent) {
+            const prevLen = movesList.length;
+
+            // Если пешка выбирает фигуру, а состояние сменилось, окно закрываем
+            if (promoCallback) finishPromotion(null);
+
+            game.load(s.fen);
+            lastMove = s.lastMove;
+            movesList = s.history || [];
+            gameStatus = s.status;
+            controlKey = s.control;
+            votes = s.votes || { w: false, b: false };
+            drawOffer = s.drawOffer || null;
+            gameId = s.gameId || null;
+            saveState = s.saveState || null;
+            clockState = { ...s.clock, receivedAt: Date.now() };
+            notice = '';
+
+            // Новая партия: режим анализа прошлой партии закрываем
+            if (movesList.length === 0) {
+                analysisMode = false;
+                analysisJob = null;
+            }
+
+            // Звук хода при получении нового хода от сервера (не при первом входе)
+            if (!silent && movesList.length > prevLen) {
+                playSanSound(movesList[movesList.length - 1]);
+            }
+
+            runPremove();
+            render();
+        }
+
+        /* =========================================================
+           ИГРА С БОТОМ
+           ========================================================= */
+
+        /** Статус локальной партии (для режима бота) */
+        function updateLocalStatus() {
+            if (mode !== 'bot') return;
+            if (game.in_checkmate()) {
+                gameStatus = { over: true, reason: 'checkmate', winner: game.turn() === 'w' ? 'b' : 'w' };
+            } else if (game.in_stalemate()) {
+                gameStatus = { over: true, reason: 'stalemate', winner: null };
+            } else if (game.in_draw()) {
+                gameStatus = { over: true, reason: 'draw', winner: null };
+            } else {
+                gameStatus = { over: false, reason: null, winner: null };
+            }
+        }
+
+        function startBot(level) {
+            // Уходя к боту, снимаем свой вызов из лобби
+            if (mode === 'online' && roomId) socket.emit('setAway');
+            if (mode === 'review') {
+                window.history.replaceState(null, '', '/');
+                reviewNames = null;
+            }
+            botGameSeq++;
+            botSaveDone = false;
+            gameId = null;
+            saveState = null;
+            closeEndModal();
+            mode = 'bot';
+            botLevel = level;
+            myColor = 'w';
+            joined = true;
+            clearTimeout(botTimer);
+            botTimer = null;
+            botThinking = false;
+
+            game.reset();
+            lastMove = null;
+            premove = null;
+            movesList = [];
+            drawOffer = null;
+            votes = { w: false, b: false };
+            controlKey = 'none';
+            clockState = { enabled: false, running: null, w: 0, b: 0, at: Date.now(), receivedAt: Date.now() };
+            notice = '';
+            endPlayed = false;
+            presence = null;
+            resignArmed = false;
+            analysisMode = false;
+            analysisJob = null;
+
+            updateLocalStatus();
+            render();
+        }
+
+        /** Вернуться к онлайн-партии: запрашиваем актуальное состояние комнаты */
+        function exitBot() {
+            mode = 'online';
+            clearTimeout(botTimer);
+            botTimer = null;
+            botThinking = false;
+            premove = null;
+            endPlayed = false;
+            notice = '';
+            joined = false;
+            analysisMode = false;
+            analysisJob = null;
+            botGameSeq++;
+            prevOver = null;
+            closeEndModal();
+            if (roomId) {
+                resetLocal();
+                enterRoom();
+                render();
+            } else goHome();
+        }
+
+        /* =========================================================
+           ЛОББИ И КОМНАТЫ
+           ========================================================= */
+
+        /** Очистить локальное состояние партии */
+        function resetLocal() {
+            game.reset();
+            myColor = null;
+            joined = false;
+            premove = null;
+            lastMove = null;
+            movesList = [];
+            presence = null;
+            notice = '';
+            gameStatus = null;
+            controlKey = null;
+            votes = { w: false, b: false };
+            drawOffer = null;
+            clockState = null;
+            gameId = null;
+            saveState = null;
+            prevOver = null;
+            endPlayed = false;
+            analysisMode = false;
+            analysisJob = null;
+            reviewNames = null;
+        }
+
+        function enterRoom() {
+            socket.emit('joinRoom', { room: roomId, pid, name: nick, control: pendingControl });
+        }
+
+        /** Открыть комнату: свою новую или из лобби */
+        function openRoom(id) {
+            roomId = id;
+            mode = 'online';
+            window.history.replaceState(null, '', '?room=' + id);
+            clearTimeout(botTimer);
+            botThinking = false;
+            resetLocal();
+            closeEndModal();
+            if (socket.connected) enterRoom(); // иначе войдём по событию connect
+            render();
+        }
+
+        function createRoom() {
+            openRoom(Math.random().toString(36).slice(2, 8));
+        }
+
+        function goHome() {
+            if (roomId) socket.emit('leaveRoom');
+            roomId = null;
+            mode = 'online';
+            window.history.replaceState(null, '', '/');
+            clearTimeout(botTimer);
+            botThinking = false;
+            resetLocal();
+            closeEndModal();
+            render();
+        }
+
+        function timeLabel(key) {
+            const found = controls.find((c) => c.key === key);
+            if (found) return found.label;
+            return key === 'none' ? 'Без времени' : String(key || '');
+        }
+
+        function listItem(who, meta, onClick) {
+            const item = document.createElement('button');
+            item.type = 'button';
+            item.className = 'item';
+            const left = document.createElement('span');
+            left.className = 'who';
+            left.textContent = who;
+            const right = document.createElement('span');
+            right.className = 'meta';
+            right.textContent = meta;
+            item.append(left, right);
+            item.addEventListener('click', onClick);
+            return item;
+        }
+
+        function emptyText(text) {
+            const el = document.createElement('div');
+            el.className = 'sub';
+            el.textContent = text;
+            return el;
+        }
+
+        function renderLobby() {
+            const box = document.getElementById('lobbyList');
+            box.textContent = '';
+            if (!lobby.length) {
+                box.appendChild(emptyText('Пока никто не ждёт. Создайте игру первым!'));
+                return;
+            }
+            for (const g of lobby) {
+                const side = g.color === 'w' ? 'играет белыми' : 'играет чёрными';
+                const item = listItem(`${g.name} · ${timeLabel(g.control)}`, side + ' · ', () => openRoom(g.room));
+                const join = document.createElement('span');
+                join.className = 'join';
+                join.textContent = 'Присоединиться';
+                item.querySelector('.meta').appendChild(join);
+                box.appendChild(item);
+            }
+        }
+
+        /* =========================================================
+           СОХРАНЁННЫЕ ПАРТИИ
+           ========================================================= */
+
+        async function api(url, options) {
+            const res = await fetch(url, options);
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                const err = new Error(data.error || 'Ошибка сервера');
+                err.status = res.status;
+                throw err;
+            }
+            return data;
+        }
+
+        async function saveBotGame() {
+            const seq = botGameSeq;
+            const body = JSON.stringify({
+                moves: movesList, name: nick, level: botLevel, reason: gameStatus.reason,
+            });
+            saveState = 'pending';
+            try {
+                const data = await api('/api/games', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
+                });
+                if (seq !== botGameSeq) return;
+                gameId = data.id;
+                saveState = 'saved';
+            } catch (err) {
+                if (seq !== botGameSeq) return;
+                saveState = err.status === 503 ? 'off' : 'failed';
+            }
+            render();
+        }
+
+        async function copyText(text) {
+            try {
+                await navigator.clipboard.writeText(text);
+                return true;
+            } catch {
+                return false;
+            }
+        }
+
+        async function copyReviewLink() {
+            if (!gameId) return;
+            const url = `${location.origin}/?game=${gameId}`;
+            const ok = await copyText(url);
+            notice = ok ? 'Ссылка на разбор скопирована' : 'Скопируйте вручную: ' + url;
+            setText('endNote', notice);
+            renderSidebar();
+        }
+
+        const RESULT_TEXT = { '1-0': '1–0', '0-1': '0–1', '1/2-1/2': '½–½' };
+
+        let historySeq = 0;
+
+        async function openHistory() {
+            const seq = ++historySeq;
+            const box = document.getElementById('historyList');
+            box.textContent = '';
+            box.appendChild(emptyText('Загрузка...'));
+            document.getElementById('historyModal').classList.add('open');
+            try {
+                const { games } = await api('/api/games');
+                if (seq !== historySeq) return;
+                box.textContent = '';
+                if (!games.length) box.appendChild(emptyText('Сохранённых партий пока нет'));
+                for (const g of games) {
+                    const when = new Date(g.created_at).toLocaleString('ru-RU', {
+                        day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+                    });
+                    box.appendChild(listItem(
+                        `${g.white_name} — ${g.black_name}`,
+                        `${RESULT_TEXT[g.result] || g.result} · ${timeLabel(g.time_control)} · ${when}`,
+                        () => {
+                            closeHistory();
+                            window.history.replaceState(null, '', '?game=' + g.id);
+                            loadReview(g.id);
+                        },
+                    ));
+                }
+            } catch (err) {
+                if (seq !== historySeq) return;
+                box.textContent = '';
+                box.appendChild(emptyText(err.message));
+            }
+        }
+
+        function closeHistory() {
+            historySeq++;
+            document.getElementById('historyModal').classList.remove('open');
+        }
+
+        let reviewSeq = 0;
+
+        /** Открыть сохранённую партию сразу в режиме анализа */
+        async function loadReview(id) {
+            const seq = ++reviewSeq;
+            if (mode === 'online' && roomId) socket.emit('leaveRoom');
+            roomId = null;
+            mode = 'review';
+            botGameSeq++;
+            clearTimeout(botTimer);
+            botThinking = false;
+            resetLocal();
+            closeEndModal();
+            notice = 'Загружаем партию...';
+            render();
+
+            try {
+                const { game: rec } = await api('/api/games/' + encodeURIComponent(id));
+                // Пока грузили, пользователь мог уйти в другое место
+                if (seq !== reviewSeq || mode !== 'review') return;
+                for (const san of rec.moves) if (!game.move(san)) break;
+                movesList = game.history();
+                const last = game.history({ verbose: true }).pop();
+                lastMove = last ? { from: last.from, to: last.to } : null;
+                reviewNames = { w: rec.white_name, b: rec.black_name };
+                controlKey = rec.time_control;
+                gameStatus = {
+                    over: true,
+                    reason: rec.reason || 'draw',
+                    winner: rec.result === '1-0' ? 'w' : rec.result === '0-1' ? 'b' : null,
+                };
+                gameId = rec.id;
+                saveState = 'saved';
+                endPlayed = true;  // без финального аккорда
+                prevOver = true;   // и без окна окончания
+                notice = '';
+                if (movesList.length) startAnalysis();
+                else render();
+            } catch (err) {
+                if (seq !== reviewSeq || mode !== 'review') return;
+                notice = err.message;
+                render();
+            }
+        }
+
+        /* =========================================================
+           ОКНО ОКОНЧАНИЯ ПАРТИИ
+           ========================================================= */
+
+        function playerName(side) {
+            const fallback = side === 'w' ? 'Белые' : 'Чёрные';
+            if (mode === 'review') return (reviewNames && reviewNames[side]) || fallback;
+            if (mode === 'bot') return side === 'w' ? nick : `Бот (${BOT_LEVELS[botLevel].label})`;
+            if (!roomId) return side === 'w' ? nick : 'Соперник';
+            if (side === myColor) return nick;
+            const seat = presence ? presence[side] : null;
+            if (seat && seat.name) return seat.name;
+            return presence && !seat.taken ? 'Ожидаем соперника' : fallback;
+        }
+
+        function closeEndModal() {
+            document.getElementById('endModal').classList.remove('open');
+        }
+
+        function renderEndModal() {
+            const over = isOver();
+            // prevOver === null: только что вошли в комнату, окно старой партии не показываем
+            if (over && prevOver === false && movesList.length > 0) {
+                setText('endNote', '');
+                document.getElementById('endModal').classList.add('open');
+            }
+            if (!over) closeEndModal();
+            prevOver = gameStatus ? over : null;
+
+            if (over) {
+                setText('endTitle', statusMessage());
+                setText('endPlayers', `${playerName('w')} — ${playerName('b')}`);
+            }
+
+            const rematch = document.getElementById('endRematchBtn');
+            const main = document.getElementById('rematchBtn');
+            rematch.hidden = mode === 'review' || (mode === 'online' && myColor === null);
+            rematch.disabled = main.disabled;
+            rematch.textContent = main.textContent;
+
+            // Обе кнопки «Скопировать ссылку»: в окне и в панели анализа
+            for (const id of ['shareBtn', 'endShareBtn']) {
+                const btn = document.getElementById(id);
+                btn.hidden = !over || !(gameId || saveState === 'pending' || saveState === 'failed');
+                btn.disabled = !gameId;
+                btn.textContent = gameId ? 'Скопировать ссылку на разбор'
+                    : saveState === 'failed' ? 'Партия не сохранилась' : 'Сохраняем партию...';
+            }
+        }
+
+        function scheduleBot() {
+            if (mode !== 'bot' || isOver() || game.turn() === myColor) return;
+            clearTimeout(botTimer);
+            botThinking = true;
+            botTimer = setTimeout(botMove, BOT_DELAY_MS);
+        }
+
+        function botMove() {
+            botTimer = null;
+            botThinking = false;
+            if (mode !== 'bot' || isOver()) return;
+
+            const best = findBestMove(game, BOT_LEVELS[botLevel]);
+            if (!best) {
+                updateLocalStatus();
+                render();
+                return;
+            }
+
+            const move = game.move(best);
+            if (!move) {
+                updateLocalStatus();
+                render();
+                return;
+            }
+
+            lastMove = { from: move.from, to: move.to };
+            movesList = game.history();
+            playSanSound(move.san);
+            updateLocalStatus();
+
+            // Премув игрока выполняется сразу после ответа бота
+            runPremove();
+            render();
+        }
+
+        /** Бот принимает ничью, только если он заметно проигрывает */
+        function botDrawOffer() {
+            const raw = evaluate(game);
+            const botScore = game.turn() === 'b' ? raw : -raw;
+            if (botScore < -150) {
+                gameStatus = { over: true, reason: 'agreement', winner: null };
+                notice = '';
+            } else {
+                notice = 'Бот отклонил ничью';
+            }
+            render();
+        }
+
+        /* ---------- Оценка позиции и поиск ---------- */
+
+        /** Оценка с точки зрения стороны, которая сейчас ходит */
+        function evaluate(g) {
+            const b = g.board();
+            let score = 0;
+            for (let r = 0; r < 8; r++) {
+                for (let c = 0; c < 8; c++) {
+                    const p = b[r][c];
+                    if (!p) continue;
+                    const rank = 8 - r;
+                    let v = PIECE_VAL[p.type];
+                    if (p.type === 'p') {
+                        // Пешки ценнее по мере продвижения
+                        v += p.color === 'w' ? (rank - 2) * 6 : (7 - rank) * 6;
+                    } else if (p.type === 'n' || p.type === 'b') {
+                        // Лёгкие фигуры ценнее в центре
+                        v += Math.round(((3.5 - Math.abs(c - 3.5)) + (3.5 - Math.abs(r - 3.5))) * 4);
+                    }
+                    score += p.color === 'w' ? v : -v;
+                }
+            }
+            return g.turn() === 'w' ? score : -score;
+        }
+
+        /** Сортировка: сначала взятия (выгодные), затем превращения */
+        function moveOrderScore(m) {
+            let s = 0;
+            if (m.captured) s += PIECE_VAL[m.captured] * 10 - PIECE_VAL[m.piece] / 10;
+            if (m.promotion) s += 800;
+            return s;
+        }
+
+        function sortMoves(moves) {
+            return moves.sort((a, b) => moveOrderScore(b) - moveOrderScore(a));
+        }
+
+        const SEARCH_TIMEOUT = { timeout: true };
+        let searchDeadline = 0;
+
+        /** Минимакс в форме negamax с альфа-бета отсечением */
+        function negamax(g, depth, alpha, beta, ply) {
+            if (Date.now() > searchDeadline) throw SEARCH_TIMEOUT;
+            if (g.in_checkmate()) return -(MATE_SCORE - ply);
+            if (g.in_draw() || g.in_stalemate()) return 0;
+            if (depth <= 0) return evaluate(g);
+
+            const moves = sortMoves(g.moves({ verbose: true }));
+            let best = -Infinity;
+            for (const m of moves) {
+                g.move(moveArgs(m));
+                const score = -negamax(g, depth - 1, -beta, -alpha, ply + 1);
+                g.undo();
+                if (score > best) best = score;
+                if (score > alpha) alpha = score;
+                if (alpha >= beta) break;
+            }
+            return best;
+        }
+
+        /** Итеративное углубление с ограничением по времени; поиск идёт на копии позиции */
+        function findBestMove(srcGame, cfg) {
+            const g = new Chess(srcGame.fen());
+            const moves = g.moves({ verbose: true });
+            if (!moves.length) return null;
+
+            // Новичок иногда играет случайный ход
+            if (Math.random() < cfg.randomChance) {
+                return moveArgs(moves[Math.floor(Math.random() * moves.length)]);
+            }
+
+            searchDeadline = Date.now() + cfg.timeMs;
+            let ordered = sortMoves(moves.slice());
+            let best = ordered[0];
+
+            try {
+                for (let depth = 1; depth <= cfg.depth; depth++) {
+                    let alpha = -Infinity;
+                    let iterBest = null;
+                    let iterScore = -Infinity;
+
+                    for (const m of ordered) {
+                        g.move(moveArgs(m));
+                        const score = -negamax(g, depth - 1, -Infinity, -alpha, 1);
+                        g.undo();
+                        if (score > iterScore) {
+                            iterScore = score;
+                            iterBest = m;
+                        }
+                        if (score > alpha) alpha = score;
+                    }
+
+                    // Лучший ход этой глубины ставим первым для следующей итерации
+                    best = iterBest;
+                    ordered = [iterBest, ...ordered.filter((x) => x !== iterBest)];
+                }
+            } catch (e) {
+                if (e !== SEARCH_TIMEOUT) throw e;
+            }
+
+            return best ? moveArgs(best) : null;
+        }
+
+        /* =========================================================
+           АНАЛИЗ ПАРТИИ (Stockfish WASM в Web Worker, в браузере игрока)
+           ========================================================= */
+
+        let sfWorker = null;
+        let sfReady = false;
+        let engineListener = null;   // функция, которая получает строки UCI от движка
+
+        function getWorker() {
+            if (!sfWorker) {
+                sfWorker = new Worker('/libs/stockfish/stockfish-19-lite-single.js');
+                sfWorker.onmessage = (e) => {
+                    if (engineListener) engineListener(String(e.data));
+                };
+            }
+            return sfWorker;
+        }
+
+        function engineSend(cmd) {
+            getWorker().postMessage(cmd);
+        }
+
+        /** Ждём строку UCI, которая подходит под условие; если движок молчит — ошибка */
+        function waitLine(pred, ms) {
+            return new Promise((resolve, reject) => {
+                const timer = setTimeout(() => {
+                    engineListener = null;
+                    reject(new Error('движок не отвечает'));
+                }, ms);
+                engineListener = (line) => {
+                    if (pred(line)) {
+                        clearTimeout(timer);
+                        engineListener = null;
+                        resolve(line);
+                    }
+                };
+            });
+        }
+
+        async function ensureEngine() {
+            if (sfReady) return;
+            engineSend('uci');
+            await waitLine((l) => l === 'uciok', 15000);
+            engineSend('isready');
+            await waitLine((l) => l === 'readyok', 15000);
+            sfReady = true;
+        }
+
+        /** Оценка одной позиции: { score: {cp} | {mate}, best: uci } — оценка с точки зрения стороны, которая ходит */
+        function analyzeFen(fen, ms) {
+            return new Promise((resolve) => {
+                let score = null;
+                const guard = setTimeout(() => {
+                    engineListener = null;
+                    resolve({ score: null, best: null });
+                }, ms + 4000);
+
+                engineListener = (line) => {
+                    if (line.startsWith('info ') && line.includes(' score ')) {
+                        const m = /score (cp|mate) (-?\d+)/.exec(line);
+                        if (m) score = m[1] === 'cp' ? { cp: Number(m[2]) } : { mate: Number(m[2]) };
+                    } else if (line.startsWith('bestmove')) {
+                        clearTimeout(guard);
+                        engineListener = null;
+                        const best = line.split(' ')[1];
+                        resolve({ score, best: best && best !== '(none)' ? best : null });
+                    }
+                };
+                engineSend('position fen ' + fen);
+                engineSend('go movetime ' + ms);
+            });
+        }
+
+        /** Перевод оценки движка (от стороны, которая ходит) в оценку от белых, в сантипешках */
+        function toWhitePov(fen, s) {
+            if (!s || !s.score) return 0;
+            const turn = fen.split(' ')[1];
+            let v;
+            if (s.score.cp !== undefined) {
+                v = s.score.cp;
+            } else {
+                // Мат: ближе к нулю — дальше мат; сохраняем знак
+                const n = Math.min(Math.abs(s.score.mate), 50);
+                v = (s.score.mate > 0 ? 1 : -1) * (10000 - n * 10);
+            }
+            return turn === 'w' ? v : -v;
+        }
+
+        /** Жертва: фигура стоит не меньше ладьи, соперник может её взять, а ход — лучший */
+        function isSacrifice(fenAfter, p) {
+            const moverVal = PIECE_VAL[p.piece];
+            if (moverVal < 300) return false;
+            const capVal = p.captured ? PIECE_VAL[p.captured] : 0;
+            if (capVal + 150 > moverVal) return false;
+            const opp = new Chess(fenAfter);
+            return opp.moves({ verbose: true }).some((m) => m.to === p.to && m.captured);
+        }
+
+        /** Классификация каждого хода по потере оценки относительно лучшего хода движка */
+        function classifyMoves(job) {
+            const { fens, plies, evals } = job;
+            job.cls = [null];
+            for (let k = 1; k < fens.length; k++) {
+                const p = plies[k - 1];
+                const prev = evals[k - 1];
+                const cur = evals[k];
+                const sign = p.color === 'w' ? 1 : -1;
+                const loss = Math.max(0, sign * (prev.w - cur.w));
+                const isBest = Boolean(prev.best) && prev.best.slice(0, 4) === p.from + p.to;
+
+                let cls;
+                if (isBest || loss <= 10) cls = 'best';
+                else if (loss <= 40) cls = 'excellent';
+                else if (loss <= 100) cls = 'inaccuracy';
+                else if (loss <= 250) cls = 'mistake';
+                else cls = 'blunder';
+
+                if (cls === 'best' && isSacrifice(fens[k], p)) cls = 'brilliant';
+
+                job.cls.push({ cls, loss });
+            }
+        }
+
+        /** Ключ партии: по нему кешируем результат анализа */
+        function analysisKey() {
+            return movesList.join(' ') + '|' + (gameStatus ? gameStatus.reason : '');
+        }
+
+        /** Запуск анализа всех позиций партии по очереди */
+        async function runAnalysis() {
+            const key = analysisKey();
+            if (analysisCache.has(key)) {
+                analysisJob = analysisCache.get(key);
+                render();
+                return;
+            }
+            // Движок занят прошлой партией: дождёмся, пока он освободится
+            if (analysisBusy) { pendingAnalysis = true; analysisJob = null; render(); return; }
+
+            // Раскладываем партию по позициям
+            const g = new Chess();
+            const fens = [g.fen()];
+            const plies = [];
+            for (const san of movesList) {
+                const m = g.move(san);
+                if (!m) break;
+                plies.push({
+                    from: m.from, to: m.to, promotion: m.promotion, san: m.san,
+                    piece: m.piece, captured: m.captured, color: m.color,
+                });
+                fens.push(g.fen());
+            }
+
+            const job = {
+                key, fens, plies, evals: [], cls: [],
+                done: 0, total: fens.length, status: 'running', error: null,
+            };
+            analysisJob = job;
+            analysisBusy = true;
+            render();
+
+            try {
+                await ensureEngine();
+                for (let i = 0; i < fens.length; i++) {
+                    if (analysisJob !== job) return; // открыли другую партию
+                    const r = await analyzeFen(fens[i], ANALYSIS_MS);
+                    job.evals.push({ w: toWhitePov(fens[i], r), best: r.best });
+                    job.done = i + 1;
+                    render();
+                }
+                if (analysisJob !== job) return;
+                classifyMoves(job);
+                job.status = 'done';
+                analysisCache.set(key, job);
+            } catch (err) {
+                job.status = 'error';
+                job.error = 'Анализ не запустился: ' + (err && err.message ? err.message : err);
+            } finally {
+                analysisBusy = false;
+                if (pendingAnalysis) {
+                    pendingAnalysis = false;
+                    if (analysisMode) runAnalysis();
+                }
+                render();
+            }
+        }
+
+        /** Кнопка «Анализ партии» */
+        function startAnalysis() {
+            if (!isOver() || movesList.length === 0) return;
+            const key = analysisKey();
+            analysisMode = true;
+            analysisIdx = movesList.length;
+            if (!(analysisBusy && analysisJob && analysisJob.key === key)) {
+                runAnalysis();
+            }
+            render();
+        }
+
+        function exitAnalysis() {
+            if (mode === 'review') { reviewSeq++; goHome(); return; }
+            analysisMode = false;
+            render();
+        }
+
+        function goToPosition(i) {
+            if (!analysisMode || !analysisJob) return;
+            const last = analysisJob.fens.length - 1;
+            analysisIdx = Math.max(0, Math.min(last, i));
+            render();
+        }
+
+        /** Текст хода в SAN для позиции fen и хода в UCI */
+        function sanOf(fen, uci) {
+            const g = new Chess(fen);
+            const m = g.move(uci.length > 4
+                ? { from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] }
+                : { from: uci.slice(0, 2), to: uci.slice(2, 4) });
+            return m ? m.san : uci;
+        }
+
+        /** Подпись оценки: +1.2, -0.4, M или -M при мате */
+        function formatEval(w) {
+            if (Math.abs(w) >= 9000) return w > 0 ? '+M' : '-M';
+            const v = (w / 100).toFixed(1);
+            return w > 0 ? '+' + v : v;
+        }
+
+        /** Доля белых на полоске оценки (логистическая шкала, как на Lichess) */
+        function whitePercent(w) {
+            return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * w)) - 1);
+        }
+
+        /* =========================================================
+           ОТРИСОВКА
+           ========================================================= */
+
+        /** Позиция на доске: либо текущая партия, либо позиция анализа */
+        function syncBoard() {
+            if (analysisMode && analysisJob) {
+                const idx = Math.min(analysisIdx, analysisJob.fens.length - 1);
+                const fen = analysisJob.fens[idx];
+                const turn = toCg(fen.split(' ')[1]);
+                const pl = idx > 0 ? analysisJob.plies[idx - 1] : null;
+                const inCheck = new Chess(fen).in_check();
+                const ev = analysisJob.evals[idx];
+                const shapes = ev && ev.best
+                    ? [{ orig: ev.best.slice(0, 2), dest: ev.best.slice(2, 4), brush: 'green' }]
+                    : [];
+
+                cg.set({
+                    fen,
+                    orientation: myColor === 'b' ? 'black' : 'white',
+                    turnColor: turn,
+                    lastMove: pl ? [pl.from, pl.to] : undefined,
+                    check: inCheck ? turn : false,
+                    drawable: { autoShapes: shapes },
+                    movable: { color: undefined, dests: new Map() },
+                    premovable: { enabled: false, current: undefined },
+                });
+                return;
+            }
+
+            const over = isOver();
+            const canPlay = myColor !== null && !over && !promoCallback && (mode === 'bot' || joined);
+            const turn = toCg(game.turn());
+            const myTurn = canPlay && game.turn() === myColor;
+            const canPre = canPlay && !myTurn;
+
+            cg.set({
+                fen: game.fen(),
+                orientation: myColor === 'b' ? 'black' : 'white',
+                turnColor: turn,
+                lastMove: lastMove ? [lastMove.from, lastMove.to] : undefined,
+                check: game.in_check() ? turn : false,
+                drawable: { autoShapes: [] },
+                movable: {
+                    color: myTurn ? toCg(myColor) : undefined,
+                    dests: myTurn ? toDests(game) : new Map(),
+                },
+                premovable: {
+                    enabled: canPre,
+                    current: premove ? [premove.from, premove.to] : undefined,
+                },
+            });
+        }
+
+        function render() {
+            syncBoard();
+            renderSidebar();
+            renderClocks();
+            checkEndSound();
+            renderEndModal();
+            if (mode === 'bot' && isOver() && movesList.length > 0 && !botSaveDone) {
+                botSaveDone = true;
+                saveBotGame();
+            }
+        }
+
+        function setText(id, text) { document.getElementById(id).textContent = text; }
+
+        function renderSidebar() {
+            let st;
+            if (analysisMode) st = 'Анализ партии';
+            else if (mode === 'bot') st = botThinking ? 'Бот думает...' : statusMessage();
+            else if (!connected && mode !== 'review') st = 'Нет связи с сервером...';
+            else if (mode === 'review') st = gameStatus ? statusMessage() : 'Разбор партии';
+            else if (!roomId) st = 'Создайте игру или присоединитесь';
+            else if (!joined) st = 'Подключение...';
+            else st = statusMessage();
+            setText('status', st);
+            setText('role', roleText());
+            setText('presence', presenceText());
+            setText('premoveInfo', premove ? `${premove.from} → ${premove.to}` : 'Нет');
+            document.getElementById('cancelPre').disabled = !premove;
+            setText('notice', notice);
+            renderMoves();
+            document.getElementById('soundBtn').textContent = Sound.isOn() ? '🔊' : '🔇';
+            renderControls();
+            renderRematch();
+            renderActions();
+            renderDraw();
+            renderBot();
+            renderAnalysisButton();
+            renderAnalysisCard();
+            renderHome();
+        }
+
+        function renderHome() {
+            const home = mode === 'online' && !roomId;
+            if (document.body.classList.contains('home') !== home) {
+                document.body.classList.toggle('home', home);
+                requestAnimationFrame(() => { if (cg.redrawAll) cg.redrawAll(); });
+            }
+            document.getElementById('lobbyCard').hidden = !home;
+            document.getElementById('premoveCard').hidden = home || mode === 'review';
+            document.getElementById('copyBtn').hidden = mode === 'review';
+            document.getElementById('homeBtn').hidden = !((mode === 'online' && roomId) || mode === 'review');
+            for (const id of ['rematchBtn', 'resignBtn']) {
+                document.getElementById(id).parentElement.hidden = home || mode === 'review';
+            }
+            setText('nickBtn', '👤 ' + nick);
+        }
+
+        function renderControls() {
+            const sel = document.getElementById('control');
+            const home = mode === 'online' && !roomId && controls.length > 0;
+            const canEdit = home || (mode === 'online' && joined && myColor !== null && (movesList.length === 0 || isOver()));
+            sel.disabled = !canEdit;
+            if (home) sel.value = pendingControl;
+            else if (!isOver() && controlKey && sel.value !== controlKey) sel.value = controlKey;
+        }
+
+        function renderRematch() {
+            const btn = document.getElementById('rematchBtn');
+            const over = isOver();
+            if (mode === 'bot') { btn.disabled = !over; btn.textContent = 'Реванш с ботом'; return; }
+            const mine = myColor !== null && votes[myColor];
+            btn.disabled = !(over && myColor !== null) || Boolean(mine);
+            btn.textContent = over && mine ? 'Ждём соперника...' : 'Новая партия / Реванш';
+        }
+
+        function renderActions() {
+            const canPlay = myColor !== null && joined && !isOver();
+            const resign = document.getElementById('resignBtn');
+            resign.disabled = !canPlay;
+            resign.textContent = resignArmed ? 'Точно сдаться?' : 'Сдаться';
+            resign.classList.toggle('armed', resignArmed);
+            const draw = document.getElementById('drawBtn');
+            const opponentOffered = mode === 'online' && drawOffer && drawOffer !== myColor;
+            draw.disabled = !canPlay || Boolean(opponentOffered);
+            draw.textContent = (mode === 'online' && drawOffer === myColor) ? 'Отменить ничью' : 'Предложить ничью';
+        }
+
+        function renderDraw() {
+            const card = document.getElementById('drawOfferCard');
+            const show = mode === 'online' && !isOver() && myColor !== null && drawOffer && drawOffer !== myColor;
+            card.hidden = !show;
+            if (show) setText('drawOfferText', 'Соперник предлагает ничью');
+        }
+
+        function renderBot() {
+            document.getElementById('botBtn').textContent = mode === 'bot' ? 'Вернуться онлайн' : 'Играть с ботом';
+            document.getElementById('botLevel').disabled = mode === 'bot';
+        }
+
+        function renderAnalysisButton() {
+            document.getElementById('analysisBtn').hidden = !(isOver() && movesList.length > 0);
+        }
+
+        /** Панель анализа: прогресс, лучший ход, классификация последнего хода, полоска оценки */
+        function renderAnalysisCard() {
+            const card = document.getElementById('analysisCard');
+            const bar = document.getElementById('evalBar');
+            card.hidden = !analysisMode;
+
+            if (!analysisMode || !analysisJob) {
+                bar.classList.remove('on');
+                return;
+            }
+
+            const job = analysisJob;
+            const last = job.fens.length - 1;
+            const idx = Math.min(analysisIdx, last);
+            const ev = job.evals[idx];
+
+            // Прогресс
+            if (job.status === 'error') setText('analysisProgress', job.error);
+            else if (job.status === 'running') setText('analysisProgress', `Анализ позиций: ${job.done} из ${job.total}`);
+            else setText('analysisProgress', 'Анализ готов');
+
+            // Лучший ход в текущей позиции
+            const bestLine = document.getElementById('bestLine');
+            const hasBest = Boolean(ev && ev.best);
+            bestLine.hidden = !hasBest;
+            if (hasBest) setText('bestMoveText', `Лучший ход: ${sanOf(job.fens[idx], ev.best)}`);
+
+            // Классификация последнего сделанного хода
+            const info = idx > 0 && job.cls[idx] ? job.cls[idx] : null;
+            if (info) {
+                const p = job.plies[idx - 1];
+                setText('lastClass', `${p.san}: ${CLS_LABEL[info.cls]} ${CLS_SYMBOL[info.cls]} · потеря ${(info.loss / 100).toFixed(2)}`);
+                document.getElementById('lastClass').className = `last-cls cls-${info.cls}`;
+            } else {
+                setText('lastClass', '');
+                document.getElementById('lastClass').className = 'last-cls';
+            }
+
+            // Полоска оценки
+            if (ev) {
+                bar.classList.add('on');
+                document.getElementById('evalFill').style.height = whitePercent(ev.w) + '%';
+                const label = formatEval(ev.w);
+                setText('evalBottom', ev.w >= 0 ? label : '');
+                setText('evalTop', ev.w < 0 ? label : '');
+            } else {
+                bar.classList.remove('on');
+            }
+
+            // Кнопки навигации
+            document.getElementById('navStart').disabled = idx === 0;
+            document.getElementById('navPrev').disabled = idx === 0;
+            document.getElementById('navNext').disabled = idx === last;
+            document.getElementById('navEnd').disabled = idx === last;
+        }
+
+        /** Список ходов: обычный текст или кликабельные ходы с классификацией в режиме анализа */
+        function renderMoves() {
+            const box = document.getElementById('moves');
+            if (!analysisMode || !analysisJob) {
+                box.textContent = formatMoves();
+                return;
+            }
+
+            const job = analysisJob;
+            const last = job.fens.length - 1;
+            const idx = Math.min(analysisIdx, last);
+            box.textContent = '';
+
+            for (let k = 1; k <= last; k++) {
+                const p = job.plies[k - 1];
+                if (p.color === 'w') {
+                    const num = document.createElement('span');
+                    num.className = 'num';
+                    num.textContent = `${Math.ceil(k / 2)}.`;
+                    box.appendChild(num);
+                }
+                const info = job.cls[k];
+                const span = document.createElement('span');
+                span.className = 'mv clickable' +
+                    (info ? ` cls-${info.cls}` : '') +
+                    (idx === k ? ' active' : '');
+                span.dataset.ply = String(k);
+                span.textContent = p.san;
+                if (info) {
+                    const badge = document.createElement('span');
+                    badge.className = 'cls-badge';
+                    badge.textContent = CLS_SYMBOL[info.cls];
+                    span.appendChild(badge);
+                }
+                box.appendChild(span);
+                box.appendChild(document.createTextNode(' '));
+            }
+        }
+
+        function statusMessage() {
+            if (gameStatus && gameStatus.over) {
+                const winner = gameStatus.winner === 'w' ? 'белые' : 'чёрные';
+                switch (gameStatus.reason) {
+                    case 'timeout': return `Время вышло! Победили ${winner}`;
+                    case 'checkmate': return `Мат! Победили ${winner}`;
+                    case 'resign': return `Сдача! Победили ${winner}`;
+                    case 'agreement': return 'Ничья по соглашению';
+                    case 'stalemate': return 'Пат! Ничья';
+                    default: return 'Ничья';
+                }
+            }
+            const who = game.turn() === 'w' ? 'белых' : 'чёрных';
+            return `Ход ${who}${game.in_check() ? ' · шах!' : ''}`;
+        }
+
+        function roleText() {
+            if (mode === 'review') return reviewNames ? `${reviewNames.w} — ${reviewNames.b}` : '';
+            if (mode === 'bot') return `Вы играете белыми · бот: ${BOT_LEVELS[botLevel].label}`;
+            if (!joined) return '';
+            if (myColor === 'w') return 'Вы играете белыми';
+            if (myColor === 'b') return 'Вы играете чёрными';
+            return 'Режим наблюдателя';
+        }
+
+        function presenceText() {
+            if (mode !== 'online') return '';
+            if (!joined || !presence || myColor === null || isOver()) return '';
+            const opp = myColor === 'w' ? presence.b : presence.w;
+            if (!opp.taken) return 'Ожидание соперника...';
+            if (!opp.online) return 'Соперник отключился. Ждём его возвращения.';
+            return '';
+        }
+
+        function formatMoves() {
+            let out = '';
+            for (let i = 0; i < movesList.length; i += 2) {
+                out += `${i / 2 + 1}. ${movesList[i]} ${movesList[i + 1] || ''}\n`;
+            }
+            return out.trim();
+        }
+
+        function buildControlOptions() {
+            const sel = document.getElementById('control');
+            if (sel.options.length) return;
+            const groups = {};
+            controls.forEach(c => {
+                if (!groups[c.group]) {
+                    const og = document.createElement('optgroup');
+                    og.label = c.group;
+                    sel.appendChild(og);
+                    groups[c.group] = og;
+                }
+                const opt = document.createElement('option');
+                opt.value = c.key;
+                opt.textContent = c.label;
+                groups[c.group].appendChild(opt);
+            });
+        }
+
+        function checkEndSound() {
+            if (isOver()) { if (!endPlayed) { endPlayed = true; Sound.end(); } }
+            else endPlayed = false;
+        }
+
+        function clockValue(side) {
+            if (!clockState) return 0;
+            let v = clockState[side];
+            if (clockState.running === side) v -= Date.now() - clockState.receivedAt;
+            return Math.max(0, v);
+        }
+
+        function formatTime(ms) {
+            if (ms < 10000) return (Math.floor(ms / 100) / 10).toFixed(1);
+            const total = Math.floor(ms / 1000);
+            return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+        }
+
+        function paintClock(pos, side) {
+            const el = document.getElementById('clock' + pos);
+            const timeEl = document.getElementById('time' + pos);
+            const enabled = clockState ? clockState.enabled : false;
+            const running = Boolean(clockState && clockState.running === side);
+            const ms = clockValue(side);
+            timeEl.textContent = !clockState ? '--:--' : (enabled ? formatTime(ms) : '∞');
+            el.classList.toggle('active', running);
+            el.classList.toggle('low', running && enabled && ms < 10000);
+        }
+
+        function renderClocks() {
+            const bottomSide = myColor === 'b' ? 'b' : 'w';
+            const topSide = bottomSide === 'w' ? 'b' : 'w';
+            paintClock('Top', topSide);
+            paintClock('Bottom', bottomSide);
+            setText('nameTop', playerName(topSide));
+            setText('nameBottom', playerName(bottomSide));
+            if (mode === 'online' && clockState && clockState.enabled && myColor !== null &&
+                clockState.running === myColor && !isOver()) {
+                const ms = clockValue(myColor);
+                if (ms > 0 && ms < 10000) {
+                    const sec = Math.ceil(ms / 1000);
+                    if (sec !== lastTickSec) { lastTickSec = sec; Sound.tick(); }
+                } else lastTickSec = null;
+            } else lastTickSec = null;
+        }
+
+        /* =========================================================
+           СОКЕТ И ОБРАБОТЧИКИ КНОПОК
+           ========================================================= */
+
+        socket.on('connect', () => {
+            connected = true;
+            if (mode === 'online' && roomId) enterRoom();
+            renderSidebar();
+        });
+        socket.on('disconnect', () => { connected = false; renderSidebar(); });
+        socket.on('joined', (data) => {
+            // Ответ мог прийти уже после выхода из комнаты
+            if (mode !== 'online' || !roomId) return;
+            joined = true;
+            myColor = data.color;
+            controls = data.controls || [];
+            buildControlOptions();
+            premove = null;
+            applyState(data, true);
+        });
+        socket.on('state', (s) => { if (mode === 'online' && roomId) applyState(s, false); });
+        socket.on('presence', (p) => {
+            if (mode !== 'online' || !roomId) return;
+            presence = p;
+            renderSidebar();
+            renderClocks();
+        });
+        socket.on('hello', (data) => {
+            controls = data.controls || [];
+            buildControlOptions();
+            render();
+        });
+        socket.on('lobby', (list) => { lobby = list; renderLobby(); });
+        socket.on('errorMsg', (msg) => { notice = msg; renderSidebar(); });
+
+        document.getElementById('cancelPre').addEventListener('click', () => { premove = null; render(); });
+        document.addEventListener('keydown', (e) => {
+            if (e.target.closest && e.target.closest('input, select')) return;
+            if (e.key === 'Escape' && premove) { premove = null; render(); return; }
+            if (!analysisMode || !analysisJob) return;
+            const last = analysisJob.fens.length - 1;
+            if (e.key === 'ArrowLeft') goToPosition(analysisIdx - 1);
+            else if (e.key === 'ArrowRight') goToPosition(analysisIdx + 1);
+            else if (e.key === 'Home') goToPosition(0);
+            else if (e.key === 'End') goToPosition(last);
+        });
+
+        document.getElementById('control').addEventListener('change', (e) => {
+            if (mode === 'online' && !roomId) { pendingControl = e.target.value; return; }
+            if (mode !== 'online' || isOver()) return;
+            socket.emit('setControl', e.target.value);
+        });
+        document.getElementById('rematchBtn').addEventListener('click', () => {
+            if (mode === 'bot') { startBot(botLevel); return; }
+            socket.emit('rematch', document.getElementById('control').value);
+        });
+        document.getElementById('analysisBtn').addEventListener('click', startAnalysis);
+        document.getElementById('exitAnalysisBtn').addEventListener('click', exitAnalysis);
+        document.getElementById('navStart').addEventListener('click', () => goToPosition(0));
+        document.getElementById('navPrev').addEventListener('click', () => goToPosition(analysisIdx - 1));
+        document.getElementById('navNext').addEventListener('click', () => goToPosition(analysisIdx + 1));
+        document.getElementById('navEnd').addEventListener('click', () => {
+            if (analysisJob) goToPosition(analysisJob.fens.length - 1);
+        });
+        document.getElementById('moves').addEventListener('click', (e) => {
+            const el = e.target.closest('.mv');
+            if (!el || !analysisMode) return;
+            goToPosition(Number(el.dataset.ply));
+        });
+
+        document.getElementById('resignBtn').addEventListener('click', () => {
+            if (!resignArmed) {
+                resignArmed = true;
+                clearTimeout(resignTimer);
+                resignTimer = setTimeout(() => { resignArmed = false; render(); }, 3000);
+                render();
+                return;
+            }
+            clearTimeout(resignTimer);
+            resignArmed = false;
+            if (mode === 'bot') {
+                clearTimeout(botTimer);
+                botTimer = null;
+                botThinking = false;
+                gameStatus = { over: true, reason: 'resign', winner: myColor === 'w' ? 'b' : 'w' };
+                render();
+            } else socket.emit('resign');
+        });
+        document.getElementById('drawBtn').addEventListener('click', () => {
+            if (mode === 'bot') { botDrawOffer(); return; }
+            socket.emit(drawOffer === myColor ? 'cancelDraw' : 'offerDraw');
+        });
+        document.getElementById('acceptDrawBtn').addEventListener('click', () => socket.emit('acceptDraw'));
+        document.getElementById('declineDrawBtn').addEventListener('click', () => socket.emit('declineDraw'));
+        document.getElementById('botBtn').addEventListener('click', () => {
+            if (mode === 'bot') exitBot();
+            else startBot(document.getElementById('botLevel').value);
+        });
+        document.getElementById('soundBtn').addEventListener('click', () => {
+            Sound.unlock();
+            Sound.toggle();
+            renderSidebar();
+        });
+        document.getElementById('copyBtn').addEventListener('click', async () => {
+            // На главном экране сначала создаём комнату, затем копируем её адрес
+            if (mode === 'online' && !roomId) createRoom();
+            if (mode === 'bot' && !roomId) { exitBot(); createRoom(); }
+            const url = `${location.origin}/?room=${roomId}`;
+            const ok = await copyText(url);
+            notice = ok ? 'Ссылка скопирована' : 'Скопируйте вручную: ' + url;
+            renderSidebar();
+        });
+
+        document.getElementById('createBtn').addEventListener('click', createRoom);
+        document.getElementById('homeBtn').addEventListener('click', () => { reviewSeq++; goHome(); });
+        document.getElementById('historyBtn').addEventListener('click', openHistory);
+        document.getElementById('historyClose').addEventListener('click', closeHistory);
+        document.getElementById('historyModal').addEventListener('click', (e) => {
+            if (e.target.id === 'historyModal') closeHistory();
+        });
+
+        document.getElementById('shareBtn').addEventListener('click', copyReviewLink);
+        document.getElementById('endShareBtn').addEventListener('click', copyReviewLink);
+        document.getElementById('endCloseBtn').addEventListener('click', closeEndModal);
+        document.getElementById('endAnalysisBtn').addEventListener('click', () => { closeEndModal(); startAnalysis(); });
+        document.getElementById('endRematchBtn').addEventListener('click', () => {
+            closeEndModal();
+            document.getElementById('rematchBtn').click();
+        });
+
+        const nickModal = document.getElementById('nickModal');
+        const nickInput = document.getElementById('nickInput');
+        document.getElementById('nickBtn').addEventListener('click', () => {
+            nickInput.value = nick;
+            nickModal.classList.add('open');
+            nickInput.select();
+        });
+        document.getElementById('nickCancel').addEventListener('click', () => nickModal.classList.remove('open'));
+        document.getElementById('nickForm').addEventListener('submit', (e) => {
+            e.preventDefault();
+            const value = cleanName(nickInput.value);
+            if (value) {
+                nick = value;
+                try { localStorage.setItem('premove_nick', nick); } catch { /* не критично */ }
+                if (mode === 'online' && roomId) socket.emit('setName', nick);
+            }
+            nickModal.classList.remove('open');
+            render();
+        });
+
+        window.addEventListener('resize', () => { if (cg.redrawAll) cg.redrawAll(); });
+        window.addEventListener('orientationchange', () => setTimeout(() => { if (cg.redrawAll) cg.redrawAll(); }, 200));
+        setInterval(renderClocks, 100);
+        renderLobby();
+        render();
+        if (reviewParam) loadReview(reviewParam);
+    </script>
+</body>
+</html>
