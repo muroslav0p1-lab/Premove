@@ -435,16 +435,86 @@
         .mv.active { background: #4a4844; color: var(--text-strong); }
 
         /* Цвета классификации ходов (как на Lichess / Chess.com) */
-        .cls-brilliant  { color: #1baca6; }
-        .cls-best       { color: #96bc4b; }
-        .cls-excellent  { color: #96af8b; }
-        .cls-inaccuracy { color: #f7c631; }
-        .cls-mistake    { color: #ffa459; }
-        .cls-blunder    { color: #fa412d; }
+        .cls-book       { --cls: #a88865; color: var(--cls); }
+        .cls-brilliant  { --cls: #1baca6; color: var(--cls); }
+        .cls-great      { --cls: #5c8bb0; color: var(--cls); }
+        .cls-best       { --cls: #96bc4b; color: var(--cls); }
+        .cls-good       { --cls: #96af8b; color: var(--cls); }
+        .cls-inaccuracy { --cls: #f7c631; color: var(--cls); }
+        .cls-mistake    { --cls: #e6912c; color: var(--cls); }
+        .cls-blunder    { --cls: #ca3431; color: var(--cls); }
 
-        .cls-badge {
-            margin-left: 2px;
-            font-weight: 700;
+        /* Контейнер доски: сама доска обрезает содержимое, а бейдж лежит поверх неё */
+        .board-box {
+            flex: 1;
+            min-width: 0;
+            align-self: flex-start;
+            position: relative;
+            container-type: inline-size;
+        }
+
+        .board-box .board-wrap { width: 100%; }
+
+        .badge {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex: none;
+            border-radius: 50%;
+            background: var(--cls);
+            color: #fff;
+            font-family: "Segoe UI", Arial, sans-serif;
+            font-weight: 800;
+            line-height: 1;
+        }
+
+        .badge svg { width: 68%; height: 68%; fill: currentColor; }
+
+        .board-badge {
+            position: absolute;
+            z-index: 20;
+            width: max(18px, 5.4cqw);
+            height: max(18px, 5.4cqw);
+            font-size: max(9px, 2.8cqw);
+            transform: translate(-50%, -50%);
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+            pointer-events: none;
+        }
+
+        .mini-badge { width: 16px; height: 16px; font-size: 9px; }
+
+        /* Список ходов в анализе: таблица «номер · белые · чёрные» */
+        .moves.table {
+            display: grid;
+            grid-template-columns: 34px 1fr 1fr;
+            align-content: start;
+            gap: 2px 4px;
+            white-space: normal;
+        }
+
+        .moves.table .mv {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 4px;
+            color: var(--text);
+        }
+
+        .opening-name {
+            font-size: 13px;
+            font-weight: 600;
+            color: #c8a883;
+            margin-bottom: 4px;
+        }
+
+        .link-btn {
+            background: none;
+            border: none;
+            padding: 4px 0;
+            font-size: 12px;
+            color: var(--muted);
+            text-decoration: underline;
+            cursor: pointer;
         }
 
         /* Модальное окно превращения пешки */
@@ -651,8 +721,11 @@
                 </div>
 
                 <!-- Классы brown/cburnett — тема доски и набор фигур Lichess -->
-                <div class="board-wrap brown cburnett">
-                    <div id="board" class="cg-wrap"></div>
+                <div class="board-box">
+                    <div class="board-wrap brown cburnett">
+                        <div id="board" class="cg-wrap"></div>
+                    </div>
+                    <span id="boardBadge" class="badge board-badge" hidden></span>
                 </div>
             </div>
 
@@ -717,6 +790,7 @@
                 <div id="bestLine" class="best-line" hidden>
                     <span class="arrow-dot"></span><span id="bestMoveText">—</span>
                 </div>
+                <div id="openingCard" class="opening-name" hidden></div>
                 <div id="lastClass" class="last-cls"></div>
                 <div class="nav-row" style="margin-top:8px;">
                     <button id="navStart" class="nav-btn" title="В начало">|&lt;</button>
@@ -725,6 +799,7 @@
                     <button id="navEnd" class="nav-btn" title="В конец">&gt;|</button>
                 </div>
                 <button id="shareBtn" class="btn small" style="margin-top:8px;" hidden>Скопировать ссылку на разбор</button>
+                <button id="bookKeyBtn" class="link-btn" title="Без токена используется встроенный справочник дебютов">Подключить базу Lichess</button>
                 <button id="exitAnalysisBtn" class="btn ghost small" style="margin-top:8px;">Выйти из анализа</button>
             </div>
 
@@ -744,6 +819,7 @@
 
             <div class="card moves-card">
                 <div class="label">Ходы</div>
+                <div id="openingList" class="opening-name" hidden></div>
                 <div id="moves" class="moves"></div>
             </div>
         </aside>
@@ -817,25 +893,125 @@
         const MATE_SCORE = 100000;
 
         // Анализ: время Stockfish на одну позицию (мс)
-        const ANALYSIS_MS = 400;
+        const ANALYSIS_MS = 500;
 
         // Подписи и значки классификации ходов
         const CLS_LABEL = {
+            book: 'Книжный ход',
             brilliant: 'Бриллиантовый ход',
+            great: 'Отличный (единственный) ход',
             best: 'Лучший ход',
-            excellent: 'Отлично',
+            good: 'Хороший ход',
             inaccuracy: 'Неточность',
             mistake: 'Ошибка',
             blunder: 'Зевок',
         };
         const CLS_SYMBOL = {
+            book: '📖',
             brilliant: '!!',
+            great: '!',
             best: '★',
-            excellent: '!',
+            good: '✓',
             inaccuracy: '?!',
             mistake: '?',
             blunder: '??',
         };
+        const BOOK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 6.5C8.8 4.8 5.6 4.3 2 4.8v13.4c3.6-.5 6.8 0 9 1.7zm2 0v13.4c2.2-1.7 5.4-2.2 9-1.7V4.8c-3.6-.5-6.8 0-9 1.7z"/></svg>';
+
+        // Книга дебютов проверяется только в начале партии
+        const BOOK_MAX_PLY = 16;
+
+        // Встроенный справочник: «название|ходы»
+        const BOOK_LINES = `
+King's Pawn Game|e4
+Queen's Pawn Game|d4
+English Opening|c4
+Zukertort Opening|Nf3
+Bird Opening|f4
+Hungarian Opening|g3
+Nimzo-Larsen Attack|b3
+Open Game|e4 e5
+King's Knight Opening|e4 e5 Nf3 Nc6
+Ruy Lopez|e4 e5 Nf3 Nc6 Bb5
+Ruy Lopez: Morphy Defense|e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5 Bb3 d6 c3 O-O
+Ruy Lopez: Exchange Variation|e4 e5 Nf3 Nc6 Bb5 a6 Bxc6 dxc6 O-O f6 d4 exd4
+Ruy Lopez: Berlin Defense|e4 e5 Nf3 Nc6 Bb5 Nf6 O-O Nxe4 d4 Nd6 Bxc6 dxc6 dxe5 Nf5
+Italian Game|e4 e5 Nf3 Nc6 Bc4
+Italian Game: Giuoco Piano|e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6 d3 d6 O-O O-O
+Italian Game: Evans Gambit|e4 e5 Nf3 Nc6 Bc4 Bc5 b4 Bxb4 c3 Ba5 d4 exd4
+Italian Game: Two Knights Defense|e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5 Na5 Bb5+ c6 dxc6 bxc6
+Scotch Game|e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Nf6 Nxc6 bxc6 e5 Qe7 Qe2 Nd5
+Scotch Game: Classical Variation|e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Bc5 Be3 Qf6 c3 Nge7
+Four Knights Game|e4 e5 Nf3 Nc6 Nc3 Nf6 Bb5 Bb4 O-O O-O d3 d6
+Petrov's Defense|e4 e5 Nf3 Nf6 Nxe5 d6 Nf3 Nxe4 d4 d5 Bd3 Nc6 O-O Be7
+Philidor Defense|e4 e5 Nf3 d6 d4 Nf6 Nc3 Nbd7 Bc4 Be7 O-O O-O
+Damiano Defense|e4 e5 Nf3 f6
+Vienna Game|e4 e5 Nc3 Nf6 f4 d5 fxe5 Nxe4 Nf3 Be7
+King's Gambit|e4 e5 f4 exf4 Nf3 g5 h4 g4 Ne5
+Bishop's Opening|e4 e5 Bc4 Nf6 d3 c6 Nf3 d5
+Sicilian Defense|e4 c5
+Sicilian Defense: Open|e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3
+Sicilian Defense: Najdorf Variation|e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Be3 e5 Nb3 Be6 f3 Be7
+Sicilian Defense: Najdorf, Bg5|e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Bg5 e6 f4 Be7 Qf3 Qc7
+Sicilian Defense: Dragon Variation|e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6 Be3 Bg7 f3 O-O Qd2 Nc6
+Sicilian Defense: Classical Variation|e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 Nc6 Bg5 e6 Qd2 Be7
+Sicilian Defense: Sveshnikov Variation|e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 Nf6 Nc3 e5 Ndb5 d6 Bg5 a6 Na3 b5
+Sicilian Defense: Taimanov Variation|e4 c5 Nf3 e6 d4 cxd4 Nxd4 Nc6 Nc3 Qc7 Be3 a6
+Sicilian Defense: Kan Variation|e4 c5 Nf3 e6 d4 cxd4 Nxd4 a6 Bd3 Nf6 O-O Qc7
+Sicilian Defense: Rossolimo Variation|e4 c5 Nf3 Nc6 Bb5 g6 O-O Bg7
+Sicilian Defense: Alapin Variation|e4 c5 c3 d5 exd5 Qxd5 d4 Nf6 Nf3 e6
+Sicilian Defense: Closed|e4 c5 Nc3 Nc6 g3 g6 Bg2 Bg7 d3 d6
+French Defense|e4 e6 d4 d5
+French Defense: Advance Variation|e4 e6 d4 d5 e5 c5 c3 Nc6 Nf3 Qb6
+French Defense: Exchange Variation|e4 e6 d4 d5 exd5 exd5 Nf3 Nf6 Bd3 Bd6
+French Defense: Winawer Variation|e4 e6 d4 d5 Nc3 Bb4 e5 c5 a3 Bxc3+ bxc3 Ne7
+French Defense: Classical Variation|e4 e6 d4 d5 Nc3 Nf6 Bg5 Be7 e5 Nfd7 Bxe7 Qxe7
+French Defense: Tarrasch Variation|e4 e6 d4 d5 Nd2 Nf6 e5 Nfd7 Bd3 c5 c3 Nc6
+Caro-Kann Defense|e4 c6 d4 d5
+Caro-Kann Defense: Advance Variation|e4 c6 d4 d5 e5 Bf5 Nf3 e6 Be2 c5
+Caro-Kann Defense: Classical Variation|e4 c6 d4 d5 Nc3 dxe4 Nxe4 Bf5 Ng3 Bg6 h4 h6 Nf3 Nd7
+Caro-Kann Defense: Exchange Variation|e4 c6 d4 d5 exd5 cxd5 Bd3 Nc6 c3 Nf6
+Caro-Kann Defense: Panov Attack|e4 c6 d4 d5 exd5 cxd5 c4 Nf6 Nc3 e6 Nf3 Be7
+Scandinavian Defense|e4 d5 exd5 Qxd5 Nc3 Qa5 d4 Nf6 Nf3 c6
+Scandinavian Defense: Modern Variation|e4 d5 exd5 Nf6 d4 Nxd5 Nf3 g6
+Alekhine Defense|e4 Nf6 e5 Nd5 d4 d6 Nf3 Bg4 Be2 e6
+Pirc Defense|e4 d6 d4 Nf6 Nc3 g6 Nf3 Bg7 Be2 O-O O-O c6
+Modern Defense|e4 g6 d4 Bg7 Nc3 d6
+Closed Game|d4 d5
+Queen's Gambit|d4 d5 c4
+Queen's Gambit Declined|d4 d5 c4 e6 Nc3 Nf6 Bg5 Be7 e3 O-O Nf3 h6 Bh4 b6
+Queen's Gambit Declined: Exchange Variation|d4 d5 c4 e6 Nc3 Nf6 cxd5 exd5 Bg5 c6 e3 Be7 Bd3 Nbd7
+Queen's Gambit Accepted|d4 d5 c4 dxc4 Nf3 Nf6 e3 e6 Bxc4 c5 O-O a6
+Slav Defense|d4 d5 c4 c6 Nf3 Nf6 Nc3 dxc4 a4 Bf5 e3 e6 Bxc4 Bb4
+Semi-Slav Defense|d4 d5 c4 c6 Nf3 Nf6 Nc3 e6 e3 Nbd7 Bd3 dxc4 Bxc4 b5
+London System|d4 d5 Bf4 Nf6 e3 c5 c3 Nc6 Nd2 e6 Ngf3 Bd6
+London System|d4 Nf6 Nf3 g6 Bf4 Bg7 e3 O-O Be2 d6
+Indian Defense|d4 Nf6
+Indian Defense|d4 Nf6 c4
+Trompowsky Attack|d4 Nf6 Bg5 Ne4 Bf4 c5
+King's Indian Defense|d4 Nf6 c4 g6
+King's Indian Defense|d4 Nf6 c4 g6 Nc3 Bg7 e4 d6
+King's Indian Defense: Classical Variation|d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Nf3 O-O Be2 e5 O-O Nc6 d5 Ne7
+King's Indian Defense: Sämisch Variation|d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 f3 O-O Be3 e5 d5 c6
+King's Indian Defense: Four Pawns Attack|d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 f4 O-O Nf3 c5
+King's Indian Defense: Fianchetto Variation|d4 Nf6 c4 g6 Nf3 Bg7 g3 O-O Bg2 d6 O-O Nbd7 Nc3 e5
+Grünfeld Defense|d4 Nf6 c4 g6 Nc3 d5
+Grünfeld Defense: Exchange Variation|d4 Nf6 c4 g6 Nc3 d5 cxd5 Nxd5 e4 Nxc3 bxc3 Bg7 Bc4 c5 Ne2 Nc6
+Nimzo-Indian Defense|d4 Nf6 c4 e6 Nc3 Bb4
+Nimzo-Indian Defense: Rubinstein Variation|d4 Nf6 c4 e6 Nc3 Bb4 e3 O-O Bd3 d5 Nf3 c5 O-O Nc6
+Nimzo-Indian Defense: Classical Variation|d4 Nf6 c4 e6 Nc3 Bb4 Qc2 O-O a3 Bxc3+ Qxc3 b6
+Queen's Indian Defense|d4 Nf6 c4 e6 Nf3 b6 g3 Ba6 b3 Bb4+ Bd2 Be7
+Bogo-Indian Defense|d4 Nf6 c4 e6 Nf3 Bb4+
+Catalan Opening|d4 Nf6 c4 e6 g3 d5 Bg2 Be7 Nf3 O-O O-O dxc4 Qc2 a6
+Benoni Defense|d4 Nf6 c4 c5 d5 e6 Nc3 exd5 cxd5 d6 e4 g6
+Benko Gambit|d4 Nf6 c4 c5 d5 b5 cxb5 a6
+Dutch Defense|d4 f5 g3 Nf6 Bg2 e6 Nf3 Be7 O-O O-O c4 d6
+English Opening: King's English|c4 e5 Nc3 Nf6 Nf3 Nc6 g3 d5 cxd5 Nxd5 Bg2 Nb6
+English Opening: Symmetrical Variation|c4 c5 Nf3 Nf6 Nc3 Nc6 g3 g6 Bg2 Bg7 O-O O-O
+English Opening: Anglo-Indian Defense|c4 Nf6 Nc3 e6 Nf3 d5
+Réti Opening|Nf3 d5 c4 e6 g3 Nf6 Bg2 Be7 O-O O-O
+King's Indian Attack|Nf3 d5 g3 Nf6 Bg2 c6 O-O Bg4 d3 Nbd7
+`;
 
         // Символы фигур для окна превращения (белые и чёрные)
         const PIECE_SYMBOL = {
@@ -1846,6 +2022,7 @@
             if (sfReady) return;
             engineSend('uci');
             await waitLine((l) => l === 'uciok', 15000);
+            engineSend('setoption name MultiPV value 2'); // второй вариант нужен для «единственного хода»
             engineSend('isready');
             await waitLine((l) => l === 'readyok', 15000);
             sfReady = true;
@@ -1855,20 +2032,24 @@
         function analyzeFen(fen, ms) {
             return new Promise((resolve) => {
                 let score = null;
+                let second = null;
                 const guard = setTimeout(() => {
                     engineListener = null;
-                    resolve({ score: null, best: null });
+                    resolve({ score: null, second: null, best: null });
                 }, ms + 4000);
 
                 engineListener = (line) => {
-                    if (line.startsWith('info ') && line.includes(' score ')) {
+                    if (line.startsWith('info ') && line.includes(' score ') && !/(lower|upper)bound/.test(line)) {
                         const m = /score (cp|mate) (-?\d+)/.exec(line);
-                        if (m) score = m[1] === 'cp' ? { cp: Number(m[2]) } : { mate: Number(m[2]) };
+                        if (!m) return;
+                        const value = m[1] === 'cp' ? { cp: Number(m[2]) } : { mate: Number(m[2]) };
+                        if (/ multipv 2 /.test(line)) second = value;
+                        else score = value;
                     } else if (line.startsWith('bestmove')) {
                         clearTimeout(guard);
                         engineListener = null;
                         const best = line.split(' ')[1];
-                        resolve({ score, best: best && best !== '(none)' ? best : null });
+                        resolve({ score, second, best: best && best !== '(none)' ? best : null });
                     }
                 };
                 engineSend('position fen ' + fen);
@@ -1901,28 +2082,135 @@
             return opp.moves({ verbose: true }).some((m) => m.to === p.to && m.captured);
         }
 
+        /* ---------- Дебютная книга ---------- */
+
+        let localBook = null;        // позиция -> название дебюта
+        let explorerBlocked = false; // API отказал: до перезагрузки берём встроенный справочник
+        const explorerCache = new Map();
+
+        /** Позиция без счётчиков ходов и поля «на проходе»: ловит и перестановки ходов */
+        function positionKey(fen) {
+            return fen.split(' ').slice(0, 3).join(' ');
+        }
+
+        function getLocalBook() {
+            if (localBook) return localBook;
+            const exact = new Map();
+            const lines = BOOK_LINES.trim().split('\n').map((row) => {
+                const [name, moves] = row.split('|');
+                const sans = moves.split(' ');
+                exact.set(sans.join(' '), name);
+                return sans;
+            });
+            localBook = new Map();
+            for (const sans of lines) {
+                const g = new Chess();
+                let name = null;
+                for (let i = 0; i < sans.length; i++) {
+                    if (!g.move(sans[i])) break;
+                    // Своё название у этого начала варианта или унаследованное от предыдущего хода
+                    const own = exact.get(sans.slice(0, i + 1).join(' '));
+                    const key = positionKey(g.fen());
+                    name = own || name || localBook.get(key) || null;
+                    if (name && (own || !localBook.has(key))) localBook.set(key, name);
+                }
+            }
+            return localBook;
+        }
+
+        function lichessToken() {
+            try { return localStorage.getItem('premove_lichess_token') || ''; } catch { return ''; }
+        }
+
+        async function explorerRequest(url) {
+            const token = lichessToken();
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 3500);
+            try {
+                const res = await fetch(url, {
+                    signal: ctrl.signal,
+                    headers: token ? { Authorization: 'Bearer ' + token } : {},
+                });
+                if (!res.ok) throw new Error('explorer ' + res.status);
+                return await res.json();
+            } finally {
+                clearTimeout(timer);
+            }
+        }
+
+        /** Название дебюта по данным Lichess; null — позиция вне теории */
+        async function explorerLookup(fen) {
+            if (explorerCache.has(fen)) return explorerCache.get(fen);
+            const total = (d) => (d.white || 0) + (d.draws || 0) + (d.black || 0);
+            const q = encodeURIComponent(fen);
+            let data = await explorerRequest(`https://explorer.lichess.ovh/masters?fen=${q}&moves=1`);
+            if (total(data) === 0) {
+                data = await explorerRequest(`https://explorer.lichess.ovh/lichess?fen=${q}&ratings=2000,2200,2500&moves=1`);
+            }
+            const name = data.opening && data.opening.name && total(data) >= 3 ? data.opening.name : null;
+            explorerCache.set(fen, name);
+            return name;
+        }
+
+        /** Помечаем книжные ходы, пока партия не вышла из теории */
+        async function markBookMoves(job) {
+            // Без токена Lichess отвечает 401, поэтому запрос даже не отправляем
+            let useApi = Boolean(lichessToken()) && !explorerBlocked;
+            const last = Math.min(BOOK_MAX_PLY, job.fens.length - 1);
+            for (let k = 1; k <= last; k++) {
+                let name;
+                if (useApi) {
+                    try {
+                        name = await explorerLookup(job.fens[k]);
+                    } catch {
+                        useApi = false;
+                        explorerBlocked = true;
+                    }
+                }
+                if (!useApi) name = getLocalBook().get(positionKey(job.fens[k])) || null;
+                if (analysisJob !== job || !name) return;
+                job.openings[k] = name;
+                job.cls[k] = { cls: 'book', loss: 0 };
+                render();
+            }
+        }
+
+        /** Последнее известное название дебюта к позиции idx */
+        function openingAt(job, idx) {
+            for (let k = idx; k > 0; k--) if (job.openings[k]) return job.openings[k];
+            return null;
+        }
+
         /** Классификация каждого хода по потере оценки относительно лучшего хода движка */
         function classifyMoves(job) {
             const { fens, plies, evals } = job;
-            job.cls = [null];
             for (let k = 1; k < fens.length; k++) {
+                if (job.cls[k] && job.cls[k].cls === 'book') continue;
                 const p = plies[k - 1];
                 const prev = evals[k - 1];
                 const cur = evals[k];
                 const sign = p.color === 'w' ? 1 : -1;
                 const loss = Math.max(0, sign * (prev.w - cur.w));
-                const isBest = Boolean(prev.best) && prev.best.slice(0, 4) === p.from + p.to;
+                const isBest = Boolean(prev.best) &&
+                    prev.best === p.from + p.to + (prev.best.length > 4 ? p.promotion : '');
 
                 let cls;
                 if (isBest || loss <= 10) cls = 'best';
-                else if (loss <= 40) cls = 'excellent';
+                else if (loss <= 40) cls = 'good';
                 else if (loss <= 100) cls = 'inaccuracy';
                 else if (loss <= 250) cls = 'mistake';
                 else cls = 'blunder';
 
-                if (cls === 'best' && isSacrifice(fens[k], p)) cls = 'brilliant';
+                if (cls === 'best' && isSacrifice(fens[k], p)) {
+                    cls = 'brilliant';
+                } else if (isBest && prev.second !== null && sign * (prev.w - prev.second) >= 150) {
+                    // Единственный хороший ход; простое ответное взятие не считается
+                    const before = plies[k - 2];
+                    const recapture = before && before.captured && p.captured && before.to === p.to;
+                    if (!recapture) cls = 'great';
+                }
 
-                job.cls.push({ cls, loss });
+                job.cls[k] = { cls, loss };
             }
         }
 
@@ -1957,7 +2245,7 @@
             }
 
             const job = {
-                key, fens, plies, evals: [], cls: [],
+                key, fens, plies, evals: [], cls: [], openings: [],
                 done: 0, total: fens.length, status: 'running', error: null,
             };
             analysisJob = job;
@@ -1965,11 +2253,17 @@
             render();
 
             try {
+                await markBookMoves(job);
+                if (analysisJob !== job) return;
                 await ensureEngine();
                 for (let i = 0; i < fens.length; i++) {
                     if (analysisJob !== job) return; // открыли другую партию
                     const r = await analyzeFen(fens[i], ANALYSIS_MS);
-                    job.evals.push({ w: toWhitePov(fens[i], r), best: r.best });
+                    job.evals.push({
+                        w: toWhitePov(fens[i], r),
+                        second: r.second ? toWhitePov(fens[i], { score: r.second }) : null,
+                        best: r.best,
+                    });
                     job.done = i + 1;
                     render();
                 }
@@ -2138,11 +2432,12 @@
                 requestAnimationFrame(() => { if (cg.redrawAll) cg.redrawAll(); });
             }
             document.getElementById('lobbyCard').hidden = !home;
-            document.getElementById('premoveCard').hidden = home || mode === 'review';
+            document.getElementById('premoveCard').hidden = home || mode === 'review' || analysisMode;
+            document.getElementById('control').parentElement.hidden = analysisMode;
             document.getElementById('copyBtn').hidden = mode === 'review';
             document.getElementById('homeBtn').hidden = !((mode === 'online' && roomId) || mode === 'review');
             for (const id of ['rematchBtn', 'resignBtn']) {
-                document.getElementById(id).parentElement.hidden = home || mode === 'review';
+                document.getElementById(id).parentElement.hidden = home || mode === 'review' || (analysisMode && id === 'resignBtn');
             }
             setText('nickBtn', '👤 ' + nick);
         }
@@ -2195,6 +2490,8 @@
 
         /** Панель анализа: прогресс, лучший ход, классификация последнего хода, полоска оценки */
         function renderAnalysisCard() {
+            renderBoardBadge();
+            renderOpening();
             const card = document.getElementById('analysisCard');
             const bar = document.getElementById('evalBar');
             card.hidden = !analysisMode;
@@ -2224,7 +2521,8 @@
             const info = idx > 0 && job.cls[idx] ? job.cls[idx] : null;
             if (info) {
                 const p = job.plies[idx - 1];
-                setText('lastClass', `${p.san}: ${CLS_LABEL[info.cls]} ${CLS_SYMBOL[info.cls]} · потеря ${(info.loss / 100).toFixed(2)}`);
+                const lossText = info.cls === 'book' ? '' : ` · потеря ${(info.loss / 100).toFixed(2)}`;
+                setText('lastClass', `${p.san}: ${CLS_LABEL[info.cls]} ${CLS_SYMBOL[info.cls]}${lossText}`);
                 document.getElementById('lastClass').className = `last-cls cls-${info.cls}`;
             } else {
                 setText('lastClass', '');
@@ -2249,18 +2547,64 @@
             document.getElementById('navEnd').disabled = idx === last;
         }
 
+        function makeBadge(el, cls) {
+            if (cls === 'book') el.innerHTML = BOOK_ICON;
+            else el.textContent = CLS_SYMBOL[cls];
+            el.title = CLS_LABEL[cls];
+        }
+
+        /** Значок качества в правом верхнем углу клетки, куда пришла фигура */
+        function renderBoardBadge() {
+            const badge = document.getElementById('boardBadge');
+            const job = analysisMode ? analysisJob : null;
+            const idx = job ? Math.min(analysisIdx, job.fens.length - 1) : 0;
+            const info = idx > 0 ? job.cls[idx] : null;
+            badge.hidden = !info;
+            if (!info) return;
+
+            const to = job.plies[idx - 1].to;
+            const flipped = myColor === 'b';
+            const file = to.charCodeAt(0) - 97;
+            const rank = Number(to[1]) - 1;
+            const col = flipped ? 7 - file : file;
+            const row = flipped ? rank : 7 - rank;
+
+            // Центр значка на углу клетки, но не ближе радиуса к краю доски
+            const r = 'max(9px, 2.7cqw)';
+            badge.style.left = `clamp(${r}, ${(col + 1) * 12.5}%, calc(100% - ${r}))`;
+            badge.style.top = `clamp(${r}, ${row * 12.5}%, calc(100% - ${r}))`;
+            badge.className = `badge board-badge cls-${info.cls}`;
+            badge.style.color = '#fff';
+            makeBadge(badge, info.cls);
+        }
+
+        function renderOpening() {
+            const job = analysisMode ? analysisJob : null;
+            const name = job ? openingAt(job, Math.min(analysisIdx, job.fens.length - 1)) : null;
+            for (const id of ['openingCard', 'openingList']) {
+                const el = document.getElementById(id);
+                el.hidden = !name;
+                el.textContent = name ? '📖 ' + name : '';
+            }
+            document.getElementById('bookKeyBtn').textContent =
+                lichessToken() ? 'Отключить базу Lichess' : 'Подключить базу Lichess';
+        }
+
         /** Список ходов: обычный текст или кликабельные ходы с классификацией в режиме анализа */
         function renderMoves() {
             const box = document.getElementById('moves');
-            if (!analysisMode || !analysisJob) {
+            const job = analysisMode ? analysisJob : null;
+            box.classList.toggle('table', Boolean(job));
+            if (!job) {
                 box.textContent = formatMoves();
                 return;
             }
 
-            const job = analysisJob;
             const last = job.fens.length - 1;
             const idx = Math.min(analysisIdx, last);
+            const scroll = box.scrollTop;
             box.textContent = '';
+            let active = null;
 
             for (let k = 1; k <= last; k++) {
                 const p = job.plies[k - 1];
@@ -2272,19 +2616,29 @@
                 }
                 const info = job.cls[k];
                 const span = document.createElement('span');
-                span.className = 'mv clickable' +
-                    (info ? ` cls-${info.cls}` : '') +
-                    (idx === k ? ' active' : '');
+                span.className = 'mv clickable' + (idx === k ? ' active' : '');
                 span.dataset.ply = String(k);
-                span.textContent = p.san;
+                const text = document.createElement('span');
+                text.textContent = p.san;
+                span.appendChild(text);
                 if (info) {
                     const badge = document.createElement('span');
-                    badge.className = 'cls-badge';
-                    badge.textContent = CLS_SYMBOL[info.cls];
+                    badge.className = `badge mini-badge cls-${info.cls}`;
+                    badge.style.color = '#fff';
+                    makeBadge(badge, info.cls);
                     span.appendChild(badge);
                 }
                 box.appendChild(span);
-                box.appendChild(document.createTextNode(' '));
+                if (idx === k) active = span;
+            }
+
+            // Прокручиваем только сам список, чтобы выбранный ход был виден
+            box.scrollTop = scroll;
+            if (active) {
+                const a = active.getBoundingClientRect();
+                const b = box.getBoundingClientRect();
+                if (a.top < b.top) box.scrollTop -= b.top - a.top;
+                else if (a.bottom > b.bottom) box.scrollTop += a.bottom - b.bottom;
             }
         }
 
@@ -2452,6 +2806,22 @@
         });
         document.getElementById('analysisBtn').addEventListener('click', startAnalysis);
         document.getElementById('exitAnalysisBtn').addEventListener('click', exitAnalysis);
+        document.getElementById('bookKeyBtn').addEventListener('click', () => {
+            let token = '';
+            if (!lichessToken()) {
+                token = (window.prompt('Личный API-токен Lichess (lichess.org/account/oauth/token, права не нужны). Он сохранится только в этом браузере.') || '').trim();
+                if (!token) return;
+            }
+            try {
+                if (token) localStorage.setItem('premove_lichess_token', token);
+                else localStorage.removeItem('premove_lichess_token');
+            } catch { /* хранилище недоступно */ }
+            explorerBlocked = false;
+            explorerCache.clear();
+            analysisCache.clear();
+            analysisJob = null; // прерывает текущий разбор
+            runAnalysis();
+        });
         document.getElementById('navStart').addEventListener('click', () => goToPosition(0));
         document.getElementById('navPrev').addEventListener('click', () => goToPosition(analysisIdx - 1));
         document.getElementById('navNext').addEventListener('click', () => goToPosition(analysisIdx + 1));
