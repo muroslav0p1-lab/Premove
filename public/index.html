@@ -739,6 +739,36 @@
             .stage::before { content: ""; display: block; height: 110px; flex: none; }
             .panel { align-self: stretch; }
         }  
+        /* ---------- Тренер-помощник ---------- */
+        .coach { display: flex; gap: 10px; align-items: flex-start; margin: 8px 0 4px; --cc: #5a5853; }
+        .coach-avatar {
+            width: 56px; height: 56px; flex: none; border-radius: 50%;
+            overflow: hidden; border: 2px solid var(--cc); background: #2b2a27;
+        }
+        .coach-avatar img, .coach-avatar svg { width: 100%; height: 100%; display: block; object-fit: cover; }
+        .coach-bubble {
+            position: relative; flex: 1; min-width: 0;
+            background: var(--panel-2); border: 2px solid var(--cc); border-radius: 12px;
+            padding: 8px 10px; font-size: 13px; line-height: 1.4; color: var(--text-strong);
+        }
+        .coach-bubble::before, .coach-bubble::after {
+            content: ""; position: absolute; top: 14px; border: 8px solid transparent;
+        }
+        .coach-bubble::before { left: -16px; border-right-color: var(--cc); }
+        .coach-bubble::after { left: -13px; top: 16px; border-width: 6px; border-right-color: var(--panel-2); }
+        .coach-brilliant { --cc: #3b9ee8; }
+        .coach-best { --cc: #96bc4b; }
+        .coach-great { --cc: #5c8bb0; }
+        .coach-good { --cc: #96af8b; }
+        .coach-inaccuracy { --cc: #f7c631; }
+        .coach-mistake { --cc: #e6912c; }
+        .coach-blunder { --cc: #e0584f; }
+        .coach-book { --cc: #a88865; }
+        .coach-neutral { --cc: #5a5853; }
+        @media (max-width: 520px) {
+            .coach-avatar { width: 44px; height: 44px; }
+            .coach-bubble { font-size: 12px; padding: 6px 8px; }
+        }
     </style>
 </head>
 <body>
@@ -842,6 +872,10 @@
                 </div>
                 <div id="openingCard" class="opening-name" hidden></div>
                 <div id="lastClass" class="last-cls"></div>
+                <div id="coach" class="coach coach-neutral" hidden>
+                    <div id="coachAvatar" class="coach-avatar"></div>
+                    <div class="coach-bubble"><span id="coachText"></span></div>
+                </div>
                 <div class="nav-row" style="margin-top:8px;">
                     <button id="navStart" class="nav-btn" title="В начало">|&lt;</button>
                     <button id="navPrev" class="nav-btn" title="Назад">&lt;</button>
@@ -2547,6 +2581,117 @@ King's Indian Attack|Nf3 d5 g3 Nf6 Bg2 c6 O-O Bg4 d3 Nbd7
         }
 
         /** Панель анализа: прогресс, лучший ход, классификация последнего хода, полоска оценки */
+        /* ---------- Тренер-помощник (режим анализа) ---------- */
+        // Путь к картинке тренера, например '/coach.png' (файл в папке public). Пусто — встроенный SVG
+        const COACH_AVATAR = '';
+        const COACH_SVG = `<svg viewBox="0 0 64 64" aria-hidden="true">
+            <rect width="64" height="64" fill="#2b2a27"/>
+            <path d="M8 64c2-14 12-18 24-18s22 4 24 18z" fill="#4b5563"/>
+            <circle cx="32" cy="27" r="13" fill="#e7c9a5"/>
+            <path d="M18 24c1-10 27-10 28 0-4-4-24-4-28 0z" fill="#3d2f22"/>
+            <rect x="20" y="24" width="10" height="7" rx="3" fill="none" stroke="#1d1c1a" stroke-width="2"/>
+            <rect x="34" y="24" width="10" height="7" rx="3" fill="none" stroke="#1d1c1a" stroke-width="2"/>
+            <line x1="30" y1="27" x2="34" y2="27" stroke="#1d1c1a" stroke-width="2"/>
+            <path d="M26 35q6 4 12 0" fill="none" stroke="#7a4b32" stroke-width="2" stroke-linecap="round"/>
+        </svg>`;
+
+        const PIECE_ACC = { p: 'пешку', n: 'коня', b: 'слона', r: 'ладью', q: 'ферзя', k: 'короля' };
+
+        function movesWord(n) {
+            const d = n % 10;
+            const dd = n % 100;
+            if (dd >= 11 && dd <= 14) return 'ходов';
+            if (d === 1) return 'ход';
+            if (d >= 2 && d <= 4) return 'хода';
+            return 'ходов';
+        }
+
+        /** Ход из UCI в объекте chess.js (с полями san и captured) */
+        function verboseMove(fen, uci) {
+            if (!uci) return null;
+            const g = new Chess(fen);
+            const opts = uci.length > 4
+                ? { from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] }
+                : { from: uci.slice(0, 2), to: uci.slice(2, 4) };
+            return g.move(opts) || null;
+        }
+
+        /** Текст тренера для хода idx (ход, который привёл к позиции idx) */
+        function buildCoachComment(job, idx) {
+            const info = job.cls[idx];
+            const prev = job.evals[idx - 1];
+            const cur = job.evals[idx];
+            if (!info || !prev || !cur) {
+                return { cls: 'neutral', text: 'Анализ этого хода ещё считается...' };
+            }
+
+            const p = job.plies[idx - 1];
+            const cls = info.cls;
+            const sign = p.color === 'w' ? 1 : -1;
+            const pick = (arr) => arr[idx % arr.length]; // фраза не меняется при каждом обновлении
+
+            const best = verboseMove(job.fens[idx - 1], prev.best);
+            const playedBest = Boolean(best) && prev.best.slice(0, 4) === p.from + p.to;
+            const hint = best && !playedBest && cls !== 'book'
+                ? ` Сильнее было сыграть ${best.san}.`
+                : '';
+
+            // Оценка с точки зрения игрока. Мат в оценке закодирован как ±(10000 − N·10)
+            const before = sign * prev.w;
+            const after = sign * cur.w;
+            const MATE_LIMIT = 9500;
+
+            if (!playedBest && before >= MATE_LIMIT && after < MATE_LIMIT) {
+                const n = Math.round((10000 - before) / 10);
+                return { cls: 'mistake', text: `Ты упустил мат в ${n} ${movesWord(n)}!${hint}` };
+            }
+
+            if ((cls === 'mistake' || cls === 'blunder') && before > 200 && after < 0) {
+                return { cls, text: `Эх, позиция полностью переломилась после этого зевка...${hint}` };
+            }
+
+            if (best && best.captured && !playedBest && info.loss >= 100) {
+                const piece = PIECE_ACC[best.captured] || 'фигуру';
+                return { cls, text: `У тебя была возможность забрать ${piece}!${hint}` };
+            }
+
+            if (cls === 'brilliant') {
+                return { cls, text: 'Бриллиантовый ход! Великолепная жертва, которая ломает оборону соперника!' };
+            }
+
+            if (cls === 'book') {
+                const name = openingAt(job, idx);
+                return { cls, text: name ? `Теория! Надёжный дебютный ход в рамках ${name}.` : 'Теория! Надёжный дебютный ход.' };
+            }
+
+            const PHRASES = {
+                best: ['Отличный ход, это лучший вариант движка!', 'Точно в цель, движок с тобой согласен.'],
+                great: ['Единственный сильный ход, и ты его нашёл!'],
+                good: ['Хороший ход, позиция в порядке.', 'Нормальный ход, без проблем.'],
+                inaccuracy: ['Неточность. Позиция стала немного хуже.', 'Можно было сыграть точнее.'],
+                mistake: ['Ошибка. Теперь придётся защищаться.', 'Здесь ты ошибся, внимательнее смотри на угрозы.'],
+                blunder: ['Зевок! Позиция сильно ухудшилась.', 'Серьёзная ошибка, нужно было играть иначе.'],
+            };
+            const list = PHRASES[cls] || PHRASES.good;
+            return { cls, text: pick(list) + hint };
+        }
+
+        function renderCoach(job, idx) {
+            const box = document.getElementById('coach');
+            box.hidden = !job;
+            if (!job) return;
+
+            const data = idx > 0
+                ? buildCoachComment(job, idx)
+                : { cls: 'neutral', text: 'Листайте ходы кнопками, я объясню каждый.' };
+
+            box.className = `coach coach-${data.cls}`;
+            document.getElementById('coachAvatar').innerHTML = COACH_AVATAR
+                ? `<img src="${COACH_AVATAR}" alt="Тренер">`
+                : COACH_SVG;
+            document.getElementById('coachText').textContent = data.text;
+        }
+
         function renderAnalysisCard() {
             renderBoardBadge();
             renderOpening();
@@ -2603,6 +2748,7 @@ King's Indian Attack|Nf3 d5 g3 Nf6 Bg2 c6 O-O Bg4 d3 Nbd7
             document.getElementById('navPrev').disabled = idx === 0;
             document.getElementById('navNext').disabled = idx === last;
             document.getElementById('navEnd').disabled = idx === last;
+            renderCoach(job, idx);
         }
 
         function makeBadge(el, cls) {
