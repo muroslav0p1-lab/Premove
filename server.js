@@ -426,6 +426,8 @@ function leaveCurrentRoom(socket) {
     scheduleCleanup(roomId);
   }
 }
+const { registerAuth } = require('./auth');
+registerAuth(app, io, supabase);
 
 io.on('connection', (socket) => {
   socket.emit('hello', { controls: CONTROLS_PUBLIC });
