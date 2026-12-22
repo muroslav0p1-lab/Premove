@@ -744,8 +744,7 @@ app.post('/api/games', requireDb, express.json({ limit: '16kb' }), async (req, r
   if (!id) return res.status(502).json({ error: 'Не удалось сохранить партию' });
   res.status(201).json({ id });
 });
-const { registerAuth } = require('./auth');
-registerAuth(app, io, supabase);
+
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => {
     console.log(`Premove запущен: http://localhost:${PORT}`);
