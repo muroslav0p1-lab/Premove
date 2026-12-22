@@ -691,6 +691,54 @@
 
             .clock .time { font-size: 30px; }
         }
+                /* ===== НОВЫЙ ИНТЕРФЕЙС (вставить перед </style>) ===== */
+
+        [hidden] { display: none !important; }
+
+        .card { border-radius: 12px; }
+        .btn { border-radius: 10px; }
+
+        /* ---------- ТЕЛЕФОН ---------- */
+        @media (max-width: 899px) {
+            .app { justify-content: flex-start; padding: 6px 8px; }
+            .stage { width: min(96vw, 52vh); }
+            .panel { width: 100%; max-width: 520px; overflow-y: auto; }
+
+            /* Игровой экран: только доска, часы, кнопки действий */
+            body:not(.home) .card:has(#botLevel),
+            body:not(.home) .card:has(#control),
+            body:not(.home) .moves-card { display: none; }
+            body:not(.home) #premoveCard { background: none; padding: 0; }
+            body:not(.home) #premoveCard .row-between { display: none; }
+
+            /* Стартовый экран: без доски и служебных строк, только выбор партии */
+            body.home .stage { display: none; }
+            body.home .app { justify-content: flex-start; }
+            body.home .panel { max-width: 480px; gap: 12px; }
+            body.home .panel::before {
+                content: 'Выберите партию';
+                font-size: 20px;
+                font-weight: 700;
+                color: var(--text-strong);
+                padding: 4px 2px;
+            }
+            body.home .card:has(#status),
+            body.home #copyBtn,
+            body.home #notice:empty { display: none; }
+            body.home .card:has(#lobbyList) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+            body.home .lobby-list { max-height: none; flex: 1; min-height: 0; }
+            body.home .card { padding: 14px; }
+            body.home .btn { padding: 14px; font-size: 15px; }
+        }
+
+        /* ---------- ДЕСКТОП ---------- */
+        @media (min-width: 900px) {
+            .app { align-items: flex-end; padding: 20px 28px; }
+            .stage { align-self: flex-end; }
+            /* Пустая зона над доской: сюда позже встанет персонаж с анализом */
+            .stage::before { content: ""; display: block; height: 110px; flex: none; }
+            .panel { align-self: stretch; }
+        }
     </style>
 </head>
 <body>
