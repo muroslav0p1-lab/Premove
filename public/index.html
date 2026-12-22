@@ -748,6 +748,8 @@
             <span class="tagline">онлайн-шахматы</span>
         </div>
         <div class="header-actions">
+            <a id="loginBtn" class="head-btn" href="/auth/google" hidden>Войти через Google</a>
+<button id="logoutBtn" class="head-btn" hidden>Выйти</button>
             <button id="nickBtn" class="nick-btn" title="Изменить ник"></button>
             <button id="historyBtn" class="head-btn" title="Последние партии"><span class="long">Последние п</span><span class="short">П</span>артии</button>
             <button id="soundBtn" class="icon-btn" title="Звук вкл/выкл">🔊</button>
@@ -897,7 +899,15 @@
             <div id="endNote" class="sub"></div>
         </div>
     </div>
-
+<div id="nameModal" class="modal">
+    <form id="nameForm" class="modal-box">
+        <h3>Выберите имя</h3>
+        <div class="sub">От 3 до 20 символов. Имя выбирается один раз и не меняется.</div>
+        <input id="nameInput" class="text-input" maxlength="20" autocomplete="off">
+        <div id="nameError" class="notice"></div>
+        <button type="submit" class="btn small">Сохранить</button>
+    </form>
+</div>
     <div id="nickModal" class="modal">
         <form id="nickForm" class="modal-box">
             <h3>Ваш ник</h3>
@@ -2968,6 +2978,46 @@ King's Indian Attack|Nf3 d5 g3 Nf6 Bg2 c6 O-O Bg4 d3 Nbd7
         renderLobby();
         render();
         if (reviewParam) loadReview(reviewParam);
+    async function initAccount() {
+    const me = await fetch('/api/me').then((r) => r.json()).catch(() => ({ loggedIn: false }));
+    document.getElementById('loginBtn').hidden = me.loggedIn;
+    document.getElementById('logoutBtn').hidden = !me.loggedIn;
+    if (!me.loggedIn) return;
+    if (me.needsName) {
+        document.getElementById('nameModal').classList.add('open');
+        return;
+    }
+    nick = me.name;
+    document.getElementById('nickBtn').disabled = true;
+    render();
+}
+
+document.getElementById('nameForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const err = document.getElementById('nameError');
+    err.textContent = '';
+    const res = await fetch('/api/name', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: document.getElementById('nameInput').value }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        err.textContent = data.error || 'Ошибка';
+        return;
+    }
+    nick = data.name;
+    document.getElementById('nameModal').classList.remove('open');
+    document.getElementById('nickBtn').disabled = true;
+    render();
+});
+
+document.getElementById('logoutBtn').addEventListener('click', async () => {
+    await fetch('/auth/logout', { method: 'POST' });
+    location.reload();
+});
+
+initAccount();
     </script>
 </body>
 </html>

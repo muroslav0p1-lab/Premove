@@ -441,7 +441,9 @@ io.on('connection', (socket) => {
   });
 
   // Смена ника во время пребывания в комнате
+  
   socket.on('setName', (value) => {
+    if (socket.data.user) return; // имя аккаунта менять нельзя
     const roomId = socket.data.room;
     const room = roomId ? rooms.get(roomId) : null;
     const seat = room && socket.data.color ? room.seats[socket.data.color] : null;
@@ -484,7 +486,7 @@ io.on('connection', (socket) => {
     if (color) {
       if (!room.seats[color]) room.seats[color] = { pid, sid: null, name: 'Аноним' };
       room.seats[color].sid = socket.id;
-      room.seats[color].name = cleanName(payload.name);
+    (socket.data.user && socket.data.user.name) || cleanName(payload.name)
     }
 
     socket.data.room = roomId;
@@ -740,7 +742,8 @@ app.post('/api/games', requireDb, express.json({ limit: '16kb' }), async (req, r
   if (!id) return res.status(502).json({ error: 'Не удалось сохранить партию' });
   res.status(201).json({ id });
 });
-
+const { registerAuth } = require('./auth');
+registerAuth(app, io, supabase);
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => {
     console.log(`Premove запущен: http://localhost:${PORT}`);
